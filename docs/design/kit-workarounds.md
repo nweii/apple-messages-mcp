@@ -1,0 +1,18 @@
+# mcp-server-kit workarounds
+
+Places where messages-mcp (on kit commit `13e9be9f`) works around something the kit doesn't offer. Each is a candidate kit change; the server-side workaround can go once the kit covers it.
+
+| Gap in the kit | What this server does instead | Possible kit change |
+| --- | --- | --- |
+| `express.json()` is mounted with Express's default 100 KB body limit, and there's no option to raise it. A `send_message` call carrying a base64 attachment over roughly 70 KB would be rejected with 413 before it reaches the tool. | When sending is on, `src/app.ts` wraps the kit app in an outer Express app that parses `POST /mcp` first, with room for one message's attachments at `MESSAGES_ATTACHMENT_MAX_MB` after base64 (about 34 MB at the 25 MB default). The kit's parser sees the body already parsed and skips. The body is parsed before the kit checks the bearer token, so an unauthenticated client can make the server parse a body up to that size. With sending off, the kit default stays. | A `maxBodyBytes` option on `createApp`, applied after auth. |
+| `ToolContent` has only text and image blocks. | `src/tools/define.ts` builds the MCP result shape itself so `get_attachment` can return audio and embedded-resource (PDF) blocks. | Add audio and resource blocks to `ToolContent`. |
+| `registerLogged` logs a summary of every argument (short strings verbatim), so message text in `send_message`, search queries and chat references would reach the audit log. | Tools register directly and call `logToolCall` with named audit fields only (chat guid, counts, mode, outcome, recipients), passed as `args`. Send dispatches log through the same call under the tool name `send_dispatch`. | A `registerLogged` variant that takes an audit-field extractor instead of logging args. |
+| `/health` has no way to add fields. | A separate `GET /health/messages` re-implements the bearer check (constant-time compare against the same `HEALTH_TOKEN`). | A `healthDetails()` hook merged into the `/health` body. |
+| The approval password gates only the kit's own `/authorize`; there's no session or sign-in an app can reuse. | `src/approvals.ts` has its own password sign-in (constant-time compare, per-IP attempt limit), a signed session cookie and per-session CSRF tokens. | An exported "approval session" middleware sharing the password and its rate limit. |
+| `seedTestToken` needs a pre-registered `clientId`, which a DCR-only server doesn't have. | HTTP tests register a client at `/register` and go through the password-gated `/authorize` and `/token`. | Let `seedTestToken` mint a token for a throwaway dynamic client. |
+| CORS headers (`Access-Control-Allow-Origin: *` by default) apply to every route, including `/approvals`. | Harmless here: the approval page relies on a `SameSite=Lax` cookie, a CSRF token and an Origin check, none of which CORS relaxes. Noted so a future kit change to credentials handling is checked against it. | Scope CORS to `/mcp` and the OAuth routes. |
+| `startServer` binds `0.0.0.0` unless told otherwise. | `src/server.ts` passes `HOST` (default `127.0.0.1`), since a tunnel fronts the server. | None needed; a loopback default would be safer. |
+
+## Pairing a client with an existing display name
+
+The pinned kit exposes registration listing and revocation but no post-consent callback hook. The Messages router wraps the successful authorization redirect after password and OAuth validation. When there is a naming collision it holds the kit-generated callback on the server for up to five minutes while the owner decides. Its single-use form runs in the initiating browser on the OAuth origin. OAuth registration, PKCE, token exchange and redirect validation stay in the kit.
