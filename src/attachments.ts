@@ -63,7 +63,7 @@ async function run(cmd: string[]): Promise<boolean> {
 }
 
 async function withTempDir<T>(tempRoot: string, fn: (dir: string) => Promise<T>): Promise<T> {
-  const dir = await mkdtemp(join(tempRoot, 'messages-mcp-att-'));
+  const dir = await mkdtemp(join(tempRoot, 'apple-messages-mcp-att-'));
   try {
     return await fn(dir);
   } finally {

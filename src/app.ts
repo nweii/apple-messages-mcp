@@ -1,4 +1,4 @@
-// ABOUTME: Assembles messages-mcp: loads Config, builds the imsg client, access, outbox, contacts and sleep
+// ABOUTME: Assembles apple-messages-mcp: loads Config, builds the imsg client, access, outbox, contacts and sleep
 // watcher, then mounts the kit app (DCR OAuth, /mcp, /health), the approval page and /health/messages.
 import express from 'express';
 import type { Express, Request, Response } from 'express';
@@ -102,7 +102,7 @@ export async function createApp(overrides: {
 
   const auth = createAuth({
     baseUrl: config.baseUrl,
-    displayName: 'messages-mcp',
+    displayName: 'apple-messages-mcp',
     tokenStorePath: config.tokenStorePath,
     approvalPassword: config.approvalPassword,
     approvalPrompt: 'Allow this client to read your iMessages (within the limits this server sets)?',
@@ -134,7 +134,7 @@ export async function createApp(overrides: {
   const resolveLabels = (labels: string[]) => contactLabels(config.addressBookDir, labels);
   const registerTools = registerMessagesTools({ resolveLabels, config, imsg, access, searches, outbox, contacts, wake, audit, now, tempRoot });
   const kitApp = createKitApp({
-    name: 'messages-mcp',
+    name: 'apple-messages-mcp',
     version: pkg.version,
     auth: { ...auth, routes: express.Router().use(pairs, auth.routes) },
     get healthToken() {

@@ -162,7 +162,7 @@ export function createOutbox(deps: {
     let sentParts = 0;
     try {
       if (files.length) {
-        dir = await mkdtemp(join(deps.tempRoot, 'messages-mcp-send-'));
+        dir = await mkdtemp(join(deps.tempRoot, 'apple-messages-mcp-send-'));
         await chmod(dir, 0o700);
       }
       for (const [i, file] of files.entries()) {

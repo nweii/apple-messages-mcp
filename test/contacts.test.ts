@@ -7,7 +7,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { contactLabels, ContactsUnreadable, openContacts } from '../src/contacts.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'messages-mcp-ab-'));
+const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-ab-'));
 afterAll(() => {
   chmodSync(join(dir, 'locked'), 0o700);
   chmodSync(join(dir, 'locked', 'Sources'), 0o700);

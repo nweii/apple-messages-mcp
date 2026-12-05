@@ -1,9 +1,9 @@
-# Set up messages-mcp with an agent
+# Set up apple-messages-mcp with an agent
 
 Copy the prompt below into a coding agent (such as Claude Code or Codex) running on your Mac. Enter passwords and approve macOS permissions yourself rather than pasting secrets into the chat.
 
 ```text
-Help me set up messages-mcp on this Mac by following README.md, docs/remote-access.md, and docs/background-service.md.
+Help me set up apple-messages-mcp on this Mac by following README.md, docs/remote-access.md, and docs/background-service.md.
 
 1. Ask which setup I want before changing files:
    - Local-only on this Mac, or one of the remote paths in docs/remote-access.md (Tailscale Serve, Cloudflare Tunnel + Access, Cloudflare Tunnel + Tailscale Serve, or MacRemote + Tailscale Serve).

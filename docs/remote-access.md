@@ -1,6 +1,6 @@
 # Connect remotely and approve from your phone
 
-`messages-mcp` has two separate web surfaces:
+`apple-messages-mcp` has two separate web surfaces:
 
 - **MCP and OAuth routes** (`/mcp`, `/authorize`, `/token`, `/register`, `/pair`, and `/.well-known/*`) used by your AI apps.
 - **The approval page** (`/approvals` and `/approvals/*`) used only by your own browser to approve chats, review one-time searches, manage connected apps, and review outgoing drafts.
@@ -19,7 +19,7 @@ Choose the setup that matches where your AI apps run and how you want to protect
 | **MacRemote + Tailscale Serve** | Existing [MacRemote](https://github.com/viticci/MacRemote) users | MacRemote handles the Cloudflare tunnel in a Mac GUI while Tailscale handles phone approvals | Multiple agents routed through one MacRemote connection share that connection's chat permissions |
 
 > [!WARNING]
-> Do not expose `messages-mcp` with **Tailscale Funnel**. Funnel publishes the entire local port (including `/approvals`) directly to the public internet with no path filtering, edge WAF, or Access gate, and publishes your tailnet hostname in public Certificate Transparency logs.
+> Do not expose `apple-messages-mcp` with **Tailscale Funnel**. Funnel publishes the entire local port (including `/approvals`) directly to the public internet with no path filtering, edge WAF, or Access gate, and publishes your tailnet hostname in public Certificate Transparency logs.
 
 ## Option 1: Tailscale Serve only (private to your own devices)
 
@@ -32,7 +32,7 @@ Use this path when your AI apps run on your own Tailscale devices rather than cl
    tailscale serve --bg --https=8460 http://127.0.0.1:3460
    ```
 
-3. Set `MCP_BASE_URL` in `.env` to your Mac's Tailscale HTTPS address and restart `messages-mcp`:
+3. Set `MCP_BASE_URL` in `.env` to your Mac's Tailscale HTTPS address and restart `apple-messages-mcp`:
 
    ```dotenv
    MCP_BASE_URL=https://<your-mac>.<your-tailnet>.ts.net:8460
@@ -50,7 +50,7 @@ Use this path for cloud or mobile AI apps (such as Claude and ChatGPT) when you 
    - `messages.example.com/authorize`
    - `messages.example.com/pair`
 3. Leave `/mcp`, `/.well-known/*`, `/register`, and `/token` **outside** Cloudflare Access so AI apps can discover OAuth metadata, register, exchange tokens, and call `/mcp`.
-4. Set `MCP_BASE_URL` in `.env` and restart `messages-mcp`:
+4. Set `MCP_BASE_URL` in `.env` and restart `apple-messages-mcp`:
 
    ```dotenv
    MCP_BASE_URL=https://messages.example.com
@@ -72,7 +72,7 @@ Use this path for cloud or mobile AI apps when you want `/approvals` completely 
    tailscale serve --bg --https=8460 --set-path=/approvals http://127.0.0.1:3460/approvals
    ```
 
-3. Set both origins in `.env` and restart `messages-mcp`:
+3. Set both origins in `.env` and restart `apple-messages-mcp`:
 
    ```dotenv
    MCP_BASE_URL=https://messages.example.com
@@ -85,7 +85,7 @@ Use this path for cloud or mobile AI apps when you want `/approvals` completely 
 
 Use this path if you already run [MacRemote](https://github.com/viticci/MacRemote) to expose local MCP servers to cloud AI agents.
 
-1. Keep `messages-mcp` local on loopback:
+1. Keep `apple-messages-mcp` local on loopback:
 
    ```dotenv
    MCP_BASE_URL=http://127.0.0.1:3460
@@ -98,7 +98,7 @@ Use this path if you already run [MacRemote](https://github.com/viticci/MacRemot
    tailscale serve --bg --https=8460 --set-path=/approvals http://127.0.0.1:3460/approvals
    ```
 
-4. Add `MESSAGES_APPROVAL_ORIGIN` to `.env` and restart `messages-mcp`:
+4. Add `MESSAGES_APPROVAL_ORIGIN` to `.env` and restart `apple-messages-mcp`:
 
    ```dotenv
    MESSAGES_APPROVAL_ORIGIN=https://<your-mac>.<your-tailnet>.ts.net:8460

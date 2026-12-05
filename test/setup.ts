@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-const dir = mkdtempSync(join(tmpdir(), 'messages-mcp-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-test-'));
 process.env.MESSAGES_TEST = '1';
 process.env.TOKEN_STORE_PATH = join(dir, 'tokens.json');
 process.env.LOG_DIR = join(dir, 'logs');

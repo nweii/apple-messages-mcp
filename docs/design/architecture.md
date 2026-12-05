@@ -1,4 +1,4 @@
-# messages-mcp architecture
+# apple-messages-mcp architecture
 
 ## Module map
 
@@ -17,7 +17,7 @@
 | `src/wake.ts` | One-minute interval timer; if it fires >2 min late, record sleep (slept_at estimate, woke_at), log, call `imsg.restart()` and `access.refresh()`. `note(now)` returns the wake note for 10 minutes after waking. `lastSleep()` for `/health/messages`. Injected clock for tests. |
 | `src/tools/define.ts` | `defineTool(server, deps, name, def, handler)`: the only place that builds tool results. Handler returns `{ data, audit: {chat_guid?, count?, filtered?, mode?, outcome?, recipients?, attachments?}, content? }`. defineTool builds content + structuredContent (kit `jsonResult` or custom content for image/audio/resource), appends the wake note, and writes the audit record with the kit's `logToolCall` from the named audit fields only (args are NOT logged verbatim; message text never reaches the log). |
 | `src/tools/*.ts` | `messages.ts` registers list, history, ordinary search and optional one-time search tools. `attachments.ts` registers get_attachment with MESSAGES_ATTACHMENTS=contents. `contacts.ts` registers search_contacts. `feedback.ts` registers report_feedback with MESSAGES_FEEDBACK=on. `send.ts` registers send_message when sending is enabled. |
-| `src/app.ts`, `src/server.ts` | Wiring on `mcp-server-kit`: `createAuth({baseUrl, displayName:'messages-mcp', tokenStorePath, approvalPassword, dynamicClientRegistration: {}, testMode, disableRateLimit: testMode})` with no clientId; `createApp({name, version, auth, healthToken (live getter), healthProbe (imsg status), registerTools, testMode})`; mount `/approvals` router and `GET /health/messages` (same health bearer) reporting `{last_sleep, imsg_version}`. `trust proxy` loopback. Startup: log imsg version vs pinned `0.21.1` (warn on mismatch), log warnings for `MESSAGES_ACCESS=all` and `MESSAGES_SEND=direct`, log allowlist hash. `server.ts` uses `startServer` with `onShutdown: auth.saveTokens()`. |
+| `src/app.ts`, `src/server.ts` | Wiring on `mcp-server-kit`: `createAuth({baseUrl, displayName:'apple-messages-mcp', tokenStorePath, approvalPassword, dynamicClientRegistration: {}, testMode, disableRateLimit: testMode})` with no clientId; `createApp({name, version, auth, healthToken (live getter), healthProbe (imsg status), registerTools, testMode})`; mount `/approvals` router and `GET /health/messages` (same health bearer) reporting `{last_sleep, imsg_version}`. `trust proxy` loopback. Startup: log imsg version vs pinned `0.21.1` (warn on mismatch), log warnings for `MESSAGES_ACCESS=all` and `MESSAGES_SEND=direct`, log allowlist hash. `server.ts` uses `startServer` with `onShutdown: auth.saveTokens()`. |
 | `scripts/list-chats.ts` | Admin CLI: lists every chat (guid, name, participants) through imsg directly, for picking allowlist entries. |
 
 ## Tool contracts

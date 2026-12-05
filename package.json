@@ -1,5 +1,5 @@
 {
-  "name": "messages-mcp",
+  "name": "apple-messages-mcp",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "bun run src/server.ts",
     "dev": "bun --watch run src/server.ts",
-    "build": "bun build --compile src/server.ts --outfile dist/messages-mcp",
+    "build": "bun build --compile src/server.ts --outfile dist/apple-messages-mcp",
     "list-chats": "bun run scripts/list-chats.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",

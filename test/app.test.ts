@@ -40,7 +40,7 @@ function freePort(): Promise<number> {
 }
 
 async function standup(env: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'messages-mcp-app-'));
+  const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-app-'));
   dirs.push(dir);
   const attachments = join(dir, 'Attachments');
   mkdirSync(join(attachments, 'aa', '3'), { recursive: true });

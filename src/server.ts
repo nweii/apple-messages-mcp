@@ -17,7 +17,7 @@ startServer({
   app,
   port: config.port,
   host: config.host,
-  onListen: () => console.log(`messages-mcp listening on ${config.host}:${config.port}`),
+  onListen: () => console.log(`apple-messages-mcp listening on ${config.host}:${config.port}`),
   onShutdown: () => {
     shutdown();
     auth.saveTokens();

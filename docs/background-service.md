@@ -1,10 +1,10 @@
-# Run messages-mcp as a macOS background service
+# Run apple-messages-mcp as a macOS background service
 
-Compiling `messages-mcp` into a single binary and running it as a `launchd` LaunchAgent keeps the server online automatically and lets macOS attach Full Disk Access to that one executable. The `imsg` helper process inherits that permission from the compiled binary.
+Compiling `apple-messages-mcp` into a single binary and running it as a `launchd` LaunchAgent keeps the server online automatically and lets macOS attach Full Disk Access to that one executable. The `imsg` helper process inherits that permission from the compiled binary.
 
 ## 1. Build and sign the binary
 
-Compile `dist/messages-mcp` from the repository root:
+Compile `dist/apple-messages-mcp` from the repository root:
 
 ```bash
 bun run build
@@ -15,10 +15,10 @@ The compiled binary loads `.env` from its working directory.
 If you plan to rebuild after updates, sign the binary with a consistent code-signing identity and bundle identifier before granting Full Disk Access. macOS can drop Full Disk Access whenever an unsigned or ad-hoc build changes.
 
 ```bash
-codesign --force --sign "$SIGNING_IDENTITY" --identifier com.example.messages-mcp dist/messages-mcp
+codesign --force --sign "$SIGNING_IDENTITY" --identifier com.example.apple-messages-mcp dist/apple-messages-mcp
 ```
 
-Copy `dist/messages-mcp` and your `.env` file into a stable directory (for example, `~/Library/Application Support/messages-mcp/` or `~/services/messages-mcp/`) so `launchd` always runs from one location.
+Copy `dist/apple-messages-mcp` and your `.env` file into a stable directory (for example, `~/Library/Application Support/apple-messages-mcp/` or `~/services/apple-messages-mcp/`) so `launchd` always runs from one location.
 
 ## 2. Optional: store the approval password in macOS Keychain
 
@@ -27,20 +27,20 @@ Instead of keeping `APPROVAL_PASSWORD` in `.env`, you can store it in your macOS
 1. Add a generic-password item whose account matches your macOS username (`whoami`):
 
    ```bash
-   security add-generic-password -a "$USER" -s "messages-mcp approvals" -w
+   security add-generic-password -a "$USER" -s "apple-messages-mcp approvals" -w
    ```
 
 2. Remove `APPROVAL_PASSWORD` from `.env` and add:
 
    ```dotenv
-   MESSAGES_APPROVAL_KEYCHAIN_ITEM=messages-mcp approvals
+   MESSAGES_APPROVAL_KEYCHAIN_ITEM=apple-messages-mcp approvals
    ```
 
-3. Open **Keychain Access**, find the `messages-mcp approvals` item, open **Access Control**, and allow your compiled `messages-mcp` binary to access it without asking for confirmation. A background LaunchAgent cannot answer an interactive Keychain prompt.
+3. Open **Keychain Access**, find the `apple-messages-mcp approvals` item, open **Access Control**, and allow your compiled `apple-messages-mcp` binary to access it without asking for confirmation. A background LaunchAgent cannot answer an interactive Keychain prompt.
 
 ## 3. Create the LaunchAgent
 
-Save a plist file at `~/Library/LaunchAgents/com.example.messages-mcp.plist`, replacing `/Users/you/services/messages-mcp` with your actual directory and confirming that `PATH` includes Homebrew (`/opt/homebrew/bin` on Apple Silicon or `/usr/local/bin` on Intel) so the server can find `imsg`:
+Save a plist file at `~/Library/LaunchAgents/com.example.apple-messages-mcp.plist`, replacing `/Users/you/services/apple-messages-mcp` with your actual directory and confirming that `PATH` includes Homebrew (`/opt/homebrew/bin` on Apple Silicon or `/usr/local/bin` on Intel) so the server can find `imsg`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,13 +48,13 @@ Save a plist file at `~/Library/LaunchAgents/com.example.messages-mcp.plist`, re
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.example.messages-mcp</string>
+  <string>com.example.apple-messages-mcp</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/services/messages-mcp/messages-mcp</string>
+    <string>/Users/you/services/apple-messages-mcp/apple-messages-mcp</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>/Users/you/services/messages-mcp</string>
+  <string>/Users/you/services/apple-messages-mcp</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
@@ -65,9 +65,9 @@ Save a plist file at `~/Library/LaunchAgents/com.example.messages-mcp.plist`, re
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/Users/you/Library/Logs/messages-mcp.log</string>
+  <string>/Users/you/Library/Logs/apple-messages-mcp.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/you/Library/Logs/messages-mcp.log</string>
+  <string>/Users/you/Library/Logs/apple-messages-mcp.log</string>
 </dict>
 </plist>
 ```
@@ -75,16 +75,16 @@ Save a plist file at `~/Library/LaunchAgents/com.example.messages-mcp.plist`, re
 Load and start the LaunchAgent:
 
 ```bash
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.example.messages-mcp.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.example.apple-messages-mcp.plist
 ```
 
 After updating the binary or `.env`, restart the service:
 
 ```bash
-launchctl kickstart -k "gui/$(id -u)/com.example.messages-mcp"
+launchctl kickstart -k "gui/$(id -u)/com.example.apple-messages-mcp"
 ```
 
-Check `~/Library/Logs/messages-mcp.log` to confirm startup, `imsg` version, and folder readability.
+Check `~/Library/Logs/apple-messages-mcp.log` to confirm startup, `imsg` version, and folder readability.
 
 ## 4. Grant Full Disk Access
 
@@ -94,7 +94,7 @@ macOS checks each data source independently:
 - Attachments folder (`~/Library/Messages/Attachments`)
 - Contacts (`~/Library/Application Support/AddressBook`)
 
-Open **System Settings > Privacy & Security > Full Disk Access** and add your compiled `messages-mcp` binary.
+Open **System Settings > Privacy & Security > Full Disk Access** and add your compiled `apple-messages-mcp` binary.
 
 On macOS 27.3 and later, grant the compiled binary access to `~/Library/Messages` and `~/Library/Application Support/AddressBook` and choose **Always Allow**, because a background LaunchAgent cannot click interactive prompts. Grants made before macOS 27.3 stay in effect.
 

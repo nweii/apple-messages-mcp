@@ -1,6 +1,6 @@
 # mcp-server-kit workarounds
 
-Places where messages-mcp (on kit commit `13e9be9f`) works around something the kit doesn't offer. Each is a candidate kit change; the server-side workaround can go once the kit covers it.
+Places where apple-messages-mcp (on kit commit `13e9be9f`) works around something the kit doesn't offer. Each is a candidate kit change; the server-side workaround can go once the kit covers it.
 
 | Gap in the kit | What this server does instead | Possible kit change |
 | --- | --- | --- |

@@ -1,8 +1,8 @@
-# messages-mcp
+# Apple Messages MCP
 
 Let Claude, ChatGPT, and other compatible AI assistants read selected iMessage conversations on your Mac, with optional approval before anything is sent.
 
-`messages-mcp` is a self-hosted MCP server that runs on a Mac signed into Apple Messages. Instead of handing an AI app your whole inbox, you use a private browser page to approve specific 1:1 chats and group chats for each connected app. Each server runs for the Messages account on one Mac.
+`apple-messages-mcp` is a self-hosted MCP server that runs on a Mac signed into Apple Messages. Instead of handing an AI app your whole inbox, you use a private browser page to approve specific 1:1 chats and group chats for each connected app. Each server runs for the Messages account on one Mac.
 
 ## How it works
 
@@ -44,7 +44,7 @@ Pick the networking and hosting path that fits how you plan to use it:
 
 - **Same Mac only.** Run locally on `http://127.0.0.1:3460` using the steps below. No tunnel or extra networking tool is needed.
 - **Cloud or mobile AI apps, or phone approvals.** Follow [Connect remotely and approve from your phone](docs/remote-access.md) for four options: Tailscale Serve only (private to your own devices), Cloudflare Tunnel with Cloudflare Access, Cloudflare Tunnel with Tailscale Serve (keeping `/approvals` off the public internet), or MacRemote with Tailscale Serve.
-- **Always-on Mac or Mac mini.** Follow [Run messages-mcp as a macOS background service](docs/background-service.md) to compile a signed binary, store the password in Keychain, grant Full Disk Access, and run it as a LaunchAgent.
+- **Always-on Mac or Mac mini.** Follow [Run apple-messages-mcp as a macOS background service](docs/background-service.md) to compile a signed binary, store the password in Keychain, grant Full Disk Access, and run it as a LaunchAgent.
 
 ## Run locally
 
@@ -104,7 +104,7 @@ You can combine server-wide defaults in `.env` with per-app permissions in your 
 - **Adding or revoking chats anytime.** Open `/approvals` and select **Add a chat** to search 1:1 chats and group chats by contact name, group name, phone number, or email, then share temporarily or until revoked. Select **Revoke** on `/approvals` to cut off access immediately. Browser grants apply to reading only and never unlock automatic sending.
 - **One-time search across all chats (`MESSAGES_WIDE_SEARCH=ask`).** Optional (requires `MESSAGES_ACCESS=ask`). Lets an app request a single search across your inbox when it does not know which chat to check. You review the exact search text, date range, match limit, and app name at `/approvals/s/<id>`. After approval, the app can collect up to 20 matches (default 10) once within 15 minutes, covering at most the last 30 days (bounded by `MESSAGES_MAX_DAYS`). Reading a full conversation or its attachments still requires chat access.
 - **Managing connected apps.** Open `/approvals/connections` to see every paired app and when it was last used. Selecting **Disconnect** immediately revokes that app's tokens, pending requests, and chat permissions.
-- **Shared gateways.** If a gateway routes several AI agents through one connection to `messages-mcp`, those agents share that connection's chat permissions. Connect apps directly when each one needs its own chat list.
+- **Shared gateways.** If a gateway routes several AI agents through one connection to `apple-messages-mcp`, those agents share that connection's chat permissions. Connect apps directly when each one needs its own chat list.
 - **History age limit (`MESSAGES_MAX_DAYS`).** Limits every read, search, and attachment to the last 30 days by default. Set `0` to allow full history.
 - **Optional sending (`MESSAGES_SEND`).** Off by default, which hides `send_message` and disables sending inside the server. In `approve` mode, every outgoing message waits as a locked draft at `/approvals/d/<id>` until you tap **Send** or **Discard** (or it expires after `MESSAGES_DRAFT_MINUTES`). In `allowlist` mode, messages to chats in `MESSAGES_ALLOWLIST` send right away while all other chats and new recipients wait for approval. In `direct` mode, every message sends immediately (logs a startup warning). `MESSAGES_SEND_PER_HOUR` caps total sends in every mode, and if `imsg` cannot confirm whether a send went through, the server reports it as uncertain and never retries automatically.
 
@@ -166,7 +166,7 @@ This server runs locally on your Mac under your control. You control the binary,
 
 ## Troubleshooting
 
-- **`The Messages database is unavailable ... Grant Full Disk Access to the server binary for ~/Library/Messages.`** Grant Full Disk Access to the compiled binary (or to your terminal app if running `bun run start` directly). If you rebuilt an unsigned binary, remove and re-add it, or sign builds with a consistent identity. See [Run messages-mcp as a macOS background service](docs/background-service.md).
+- **`The Messages database is unavailable ... Grant Full Disk Access to the server binary for ~/Library/Messages.`** Grant Full Disk Access to the compiled binary (or to your terminal app if running `bun run start` directly). If you rebuilt an unsigned binary, remove and re-add it, or sign builds with a consistent identity. See [Run apple-messages-mcp as a macOS background service](docs/background-service.md).
 - **`Can't read ... Grant Full Disk Access to the server binary for ~/Library/Application Support/AddressBook.`** Grant access to `~/Library/Application Support/AddressBook`. Contacts reopen on every search, so the permission takes effect without restarting.
 - **`Cross-site request refused.`** The address in your browser does not match `MESSAGES_APPROVAL_ORIGIN` (or `MCP_BASE_URL`). Open the exact address you configured, such as `http://127.0.0.1:3460/approvals` rather than `http://localhost:3460/approvals` when `MCP_BASE_URL=http://127.0.0.1:3460`.
 - **`APPROVAL_PASSWORD or MESSAGES_APPROVAL_KEYCHAIN_ITEM is required`.** Set exactly one of those variables in `.env` or your service environment. Setting both stops startup.

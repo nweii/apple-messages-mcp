@@ -8,7 +8,7 @@ import { encodeAttachmentRef, parseAttachmentRef } from '../src/attachment-ref.t
 import { AttachmentOutsideRoot, loadAttachment } from '../src/attachments.ts';
 import type { AttachmentMeta, AttachmentRef, ChatGuid, MessageId } from '../src/types.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'messages-mcp-att-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-att-test-'));
 const root = join(dir, 'Attachments');
 mkdirSync(join(root, 'aa'), { recursive: true });
 writeFileSync(join(root, 'aa', 'note.txt'), 'hello from a file');

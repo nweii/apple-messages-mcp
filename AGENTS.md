@@ -1,4 +1,4 @@
-# Agent guidance: messages-mcp
+# Agent guidance: apple-messages-mcp
 
 A remote MCP server that reads iMessage history on a Mac through `imsg rpc` and can send with approval. It handles private messages, so the access rules below are the point of the code, not decoration.
 
