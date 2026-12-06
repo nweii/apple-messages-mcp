@@ -18,12 +18,14 @@ A remote MCP server that reads iMessage history on a Mac through `imsg rpc` and 
 - Message text goes in `sender_text` fields only, never in prose the server writes.
 - Keep host names, tailnet names and personal paths out of the repo; examples use `example.com`.
 - Files start with a short `// ABOUTME:` comment.
+- Lint is Oxlint with Cloudflare's preset plus three vendored anti-slop rules (`oxlint.config.ts`, `tools/oxlint/anti-slop/UPSTREAM.md`). Keep a reason beside every rule the config turns off, and put a `SAFETY:` comment beside every source type assertion.
 
 ## Commands
 
 ```bash
 bun test
 bun run typecheck
+bun run lint
 bun run list-chats   # every chat guid, marking the allowlisted ones (reads the real database)
 ```
 

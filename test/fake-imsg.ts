@@ -16,8 +16,9 @@ export const CHATS = [
 
 type Msg = Record<string, unknown>;
 
-export function messagesFor(chatId: number, attachmentDir = '/fake/Attachments'): Msg[] {
-  const chat = CHATS.find((c) => c.id === chatId)!;
+export function messagesFor(chatId: number, attachmentDir = '/fake/Attachments'): Array<Msg> {
+  const chat = CHATS.find((c) => c.id === chatId);
+  if (!chat) throw new Error(`Unknown fixture chatId: ${chatId}`);
   const base = { chat_id: chatId, chat_guid: chat.guid, chat_identifier: chat.identifier, chat_name: chat.name, participants: chat.participants, is_group: chat.is_group };
   return [
     { ...base, id: chatId * 100 + 1, guid: `g${chatId}-1`, sender: chat.participants[0], sender_name: 'Someone', is_from_me: false, is_read: true, text: `old message in ${chatId}`, created_at: daysAgo(45), attachments: [] },
@@ -40,7 +41,7 @@ export function messagesFor(chatId: number, attachmentDir = '/fake/Attachments')
 export interface FakeImsg {
   spawn: Spawn;
   /** Every JSON line written to the child's stdin, parsed. */
-  writes: { id: number; method: string; params: Record<string, unknown> }[];
+  writes: Array<{ id: number; method: string; params: Record<string, unknown> }>;
   spawns: number;
   /** method → JSON-RPC error code to answer with instead of a result. */
   errors: Map<string, number>;
@@ -52,7 +53,7 @@ export interface FakeImsg {
 }
 
 export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachmentDir?: string } = {}): FakeImsg {
-  const held: (() => void)[] = [];
+  const held: Array<() => void> = [];
   const fake: FakeImsg = {
     writes: [],
     spawns: 0,

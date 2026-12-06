@@ -1,14 +1,14 @@
 // ABOUTME: Read-only contact lookup over the AddressBook SQLite stores (bun:sqlite, readonly). imsg rpc has no
 // contacts method, so this is the one data source outside imsg; it never touches chats or messages.
 import { Database } from 'bun:sqlite';
-import { existsSync, readdirSync } from 'fs';
-import { join } from 'path';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { normalizeHandle } from './handles.js';
 import type { Handle } from './types.js';
 
 export interface Contact {
   name: string;
-  handles: Handle[];
+  handles: Array<Handle>;
 }
 
 /** The AddressBook folder can't be read: Full Disk Access isn't granted for it. */
@@ -16,7 +16,7 @@ export class ContactsUnreadable extends Error {}
 
 export interface Contacts {
   /** Substring match on name, email, or phone digits. At most `limit` results. */
-  search(query: string, limit: number): Contact[];
+  search(query: string, limit: number): Array<Contact>;
   /** Whether the AddressBook folder can be listed, for /health/messages and startup. */
   readable(): boolean;
 }
@@ -41,12 +41,12 @@ interface Row {
   email: string | null;
 }
 
-function databases(dir: string): string[] {
-  let sources: string[];
+function databases(dir: string): Array<string> {
+  let sources: Array<string>;
   try {
     sources = readdirSync(join(dir, 'Sources'));
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     if (code === 'EPERM' || code === 'EACCES') {
       throw new ContactsUnreadable(
         `Can't read ${dir}. Grant Full Disk Access to the server binary for ~/Library/Application Support/AddressBook.`,
@@ -57,17 +57,18 @@ function databases(dir: string): string[] {
   return [join(dir, DB_NAME), ...sources.map((s) => join(dir, 'Sources', s, DB_NAME))].filter((p) => existsSync(p));
 }
 
-function readAll(dir: string): Contact[] {
+function readAll(dir: string): Array<Contact> {
   const byKey = new Map<string, Contact>();
   for (const path of databases(dir)) {
     let db: Database;
     try {
       db = new Database(path, { readonly: true });
-    } catch (err) {
-      throw new ContactsUnreadable(`Can't open the AddressBook database: ${(err as Error).message}`);
+    } catch (error) {
+      throw new ContactsUnreadable(`Can't open the AddressBook database: ${error instanceof Error ? error.message : String(error)}`);
     }
     try {
-      for (const row of db.query(QUERY).all() as Row[]) {
+      // SAFETY: QUERY selects the exact aliased columns declared by Row.
+      for (const row of db.query(QUERY).all() as Array<Row>) {
         const name = [row.first, row.last].filter(Boolean).join(' ') || row.org || row.nick;
         const handle = normalizeHandle(row.phone ?? row.email ?? '');
         if (!name || !handle) continue;
@@ -81,7 +82,7 @@ function readAll(dir: string): Contact[] {
     }
   }
   // The same person often appears in several sources (iCloud, local): merge on name + shared handle.
-  const merged: Contact[] = [];
+  const merged: Array<Contact> = [];
   for (const c of byKey.values()) {
     const twin = merged.find((m) => m.name === c.name && m.handles.some((h) => c.handles.includes(h)));
     if (twin) {
@@ -94,10 +95,12 @@ function readAll(dir: string): Contact[] {
 }
 
 /** Resolve participant-only labels in one read. Shared handles and unavailable names keep their original label. */
-export function contactLabels(dir: string, labels: string[]): Map<string, string> {
+export function contactLabels(dir: string, labels: Array<string>): Map<string, string> {
   const result = new Map<string, string>();
-  const participants = labels.map(label => ({ label, parts: label.split(', ') }))
-    .filter(({ parts }) => parts.every(part => normalizeHandle(part)));
+  const participants = labels.flatMap((label) => {
+    const parts = label.split(', ');
+    return parts.every((part) => normalizeHandle(part)) ? [{ label, parts }] : [];
+  });
   if (!participants.length) return result;
   const names = new Map<Handle, string | null>();
   try {
@@ -111,7 +114,10 @@ export function contactLabels(dir: string, labels: string[]): Map<string, string
     return result;
   }
   for (const { label, parts } of participants) {
-    result.set(label, parts.map(part => names.get(normalizeHandle(part)!) ?? part).join(', '));
+    result.set(label, parts.map((part) => {
+      const normalized = normalizeHandle(part);
+      return (normalized ? names.get(normalized) : null) ?? part;
+    }).join(', '));
   }
   return result;
 }
@@ -122,11 +128,11 @@ export function openContacts(addressBookDir: string): Contacts {
     search(query, limit) {
       const q = query.trim().toLowerCase();
       if (!q) return [];
-      const digits = q.replace(/\D/g, '');
+      const digits = q.replaceAll(/\D/g, '');
       const matches = readAll(addressBookDir).filter(
         (c) =>
           c.name.toLowerCase().includes(q) ||
-          c.handles.some((h) => h.includes(q) || (digits.length >= 4 && h.replace(/\D/g, '').includes(digits))),
+          c.handles.some((h) => h.includes(q) || (digits.length >= 4 && h.replaceAll(/\D/g, '').includes(digits))),
       );
       return matches.slice(0, limit);
     },

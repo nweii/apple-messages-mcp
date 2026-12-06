@@ -24,12 +24,12 @@ import type {
  */
 interface Wire {
   status: { params: Record<string, never>; result: WireStatus };
-  'chats.list': { params: { limit?: number }; result: { chats: WireChat[] } };
+  'chats.list': { params: { limit?: number }; result: { chats: Array<WireChat> } };
   'messages.history': {
     params: { chat_id: number; limit?: number; start?: string; end?: string; attachments?: boolean };
-    result: { messages: WireMessage[] };
+    result: { messages: Array<WireMessage> };
   };
-  'messages.search': { params: { query: string; match?: 'contains' | 'exact'; limit?: number }; result: { messages: WireMessage[] } };
+  'messages.search': { params: { query: string; match?: 'contains' | 'exact'; limit?: number }; result: { messages: Array<WireMessage> } };
   send: {
     params: { chat_guid?: string; to?: string; text?: string; file?: string };
     result: { ok: boolean; id?: number; guid?: string };
@@ -50,7 +50,7 @@ interface WireChat {
   guid?: string;
   last_message_at?: string;
   is_group?: boolean;
-  participants?: string[];
+  participants?: Array<string>;
   unread_count?: number;
 }
 interface WireAttachment {
@@ -72,11 +72,11 @@ interface WireMessage {
   is_read?: boolean;
   text?: string;
   created_at?: string;
-  attachments?: WireAttachment[];
+  attachments?: Array<WireAttachment>;
 }
 
-const READ_METHODS = ['status', 'chats.list', 'messages.history', 'messages.search'] as const satisfies readonly Method[];
-const SEND_METHODS = ['send'] as const satisfies readonly Method[];
+const READ_METHODS = ['status', 'chats.list', 'messages.history', 'messages.search'] as const satisfies ReadonlyArray<Method>;
+const SEND_METHODS = ['send'] as const satisfies ReadonlyArray<Method>;
 
 /** Single source: the allowlist is derived from SendConfig, never configured separately. */
 export function allowedMethods(send: SendConfig): ReadonlySet<string> {
@@ -125,11 +125,11 @@ export interface ImsgStatus {
 export interface Imsg {
   status(): Promise<ImsgStatus>;
   /** All chats, unfiltered. Callers filter through access.ts; only access.ts and the admin script call this. */
-  listAllChats(): Promise<Chat[]>;
+  listAllChats(): Promise<Array<Chat>>;
   /** Messages in a permitted chat, oldest first. `window` is clamped to permit.earliest here, so no caller can skip it. */
-  history(permit: Permit, opts: { window: Window; limit: number; attachments?: boolean }): Promise<Message[]>;
+  history(permit: Permit, opts: { window: Window; limit: number; attachments?: boolean }): Promise<Array<Message>>;
   /** Cross-chat search (imsg caps at 100). Only unrestricted access and an approved one-time search use it. */
-  searchAll(query: string, limit: number): Promise<Message[]>;
+  searchAll(query: string, limit: number): Promise<Array<Message>>;
   /** Throws MethodNotAllowed (before writing) when sending is off. Never retried. */
   send(target: SendTarget, body: { text?: string; filePath?: string }): Promise<{ guid: string | null }>;
   /** Kill the child; the next call spawns a fresh one (after wake, or after -32004 poisons the mutation lane). */
@@ -177,7 +177,8 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
   function handleLine(line: string): void {
     let msg: { id?: unknown; result?: unknown; error?: { code?: number; message?: string } };
     try {
-      msg = JSON.parse(line);
+      // SAFETY: JSON-RPC lines from imsg are parsed as optional fields and validated below before use.
+      msg = JSON.parse(line) as { id?: unknown; result?: unknown; error?: { code?: number; message?: string } };
     } catch {
       return; // stdout is JSON-only by contract; ignore anything else rather than crash
     }
@@ -189,10 +190,10 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
     if (msg.error) {
       const code = msg.error.code ?? 0;
       const text = msg.error.message ?? 'imsg error';
-      if (code === -32002) p.reject(new ImsgUnavailable(text));
-      else if (code === -32001) p.reject(new SendUncertain(text));
+      if (code === -32_002) p.reject(new ImsgUnavailable(text));
+      else if (code === -32_001) p.reject(new SendUncertain(text));
       else {
-        if (code === -32004) restart();
+        if (code === -32_004) restart();
         p.reject(new ImsgError(code, text));
       }
       return;
@@ -210,6 +211,7 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
         pending.delete(id);
         reject(method === 'send' ? new SendUncertain('imsg did not answer the send in time') : new Error(`imsg ${method} timed out`));
       }, limit);
+      // SAFETY: handleLine resolves each pending id with the matching JSON-RPC result for Wire[M]['result'].
       pending.set(id, { method, resolve: resolve as (v: unknown) => void, reject, timer });
       c.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
@@ -271,8 +273,8 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
 export function spawnImsg(imsgBin: string): Spawn {
   return () => {
     const proc = Bun.spawn([imsgBin, 'rpc'], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
-    const lineHandlers: ((line: string) => void)[] = [];
-    const exitHandlers: ((code: number | null) => void)[] = [];
+    const lineHandlers: Array<(line: string) => void> = [];
+    const exitHandlers: Array<(code: number | null) => void> = [];
     (async () => {
       const decoder = new TextDecoder();
       let buffer = '';
@@ -286,13 +288,13 @@ export function spawnImsg(imsgBin: string): Spawn {
         }
       }
     })().catch(() => {});
-    proc.exited.then((code) => {
+    void proc.exited.then((code) => {
       for (const h of exitHandlers) h(code);
     });
     return {
       write(line) {
-        proc.stdin.write(line);
-        proc.stdin.flush();
+        void proc.stdin.write(line);
+        void proc.stdin.flush();
       },
       onLine(cb) {
         lineHandlers.push(cb);
@@ -302,11 +304,11 @@ export function spawnImsg(imsgBin: string): Spawn {
       },
       close() {
         try {
-          proc.stdin.end();
+          void proc.stdin.end();
         } catch {
           // already closed
         }
-        setTimeout(() => proc.kill(), 5_000).unref();
+        setTimeout(() => proc.kill(), 5000).unref();
       },
     };
   };
@@ -324,7 +326,9 @@ function parseChat(w: WireChat): Chat | null {
   if (typeof w.id !== 'number' || !w.guid) return null;
   const displayName = w.display_name?.trim() || w.contact_name?.trim() || null;
   return {
+    // SAFETY: w.guid was verified non-empty above.
     guid: w.guid as ChatGuid,
+    // SAFETY: w.id was verified to be a number above.
     rowId: w.id as ChatRowId,
     displayName,
     participants: (w.participants ?? []).map(handleFromWire),
@@ -337,11 +341,13 @@ function parseChat(w: WireChat): Chat | null {
 /** `fallbackGuid` covers history results, where the chat is known from the permit. */
 function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null): Message | null {
   const createdAt = parseDate(w.created_at);
+  // SAFETY: w.chat_guid (when present) is an imsg chat GUID string; fallbackGuid is already branded.
   const chatGuid = (w.chat_guid as ChatGuid | undefined) ?? fallbackGuid;
   if (typeof w.id !== 'number' || !createdAt || !chatGuid) return null;
+  // SAFETY: w.id was verified to be a number above.
   const id = w.id as MessageId;
   const isFromMe = w.is_from_me === true;
-  const attachments: AttachmentMeta[] = (w.attachments ?? []).map((a, index) => ({
+  const attachments: Array<AttachmentMeta> = (w.attachments ?? []).map((a, index) => ({
     ref: encodeAttachmentRef({ chatGuid, messageId: id, createdAtMs: createdAt.getTime(), index }),
     filename: a.transfer_name || a.filename?.split('/').pop() || `attachment-${index}`,
     mimeType: a.mime_type || null,
@@ -353,6 +359,7 @@ function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null): Message | 
   return {
     id,
     chatGuid,
+    // SAFETY: chat_id defaults to 0 when omitted by search results and is only used as a numeric rowid.
     chatRowId: (w.chat_id ?? 0) as ChatRowId,
     createdAt,
     isFromMe,

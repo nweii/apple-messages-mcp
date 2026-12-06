@@ -2,12 +2,12 @@
 // ask-mode approval on the password-gated /approvals page (with CSRF), get_attachment, and /health/messages.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import type { Server } from 'http';
-import { createHash, randomBytes } from 'crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { createServer } from 'net';
-import { tmpdir } from 'os';
-import { join } from 'path';
+import type { Server } from 'node:http';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { fakeImsg, NOW } from './fake-imsg.ts';
@@ -16,8 +16,8 @@ import { SavedGrants } from '../src/saved-grants.ts';
 const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
 const PASSWORD = 'sekret';
 const HEALTH = 'health-token';
-const open: { server: Server; shutdown: () => void }[] = [];
-const dirs: string[] = [];
+const open: Array<{ server: Server; shutdown: () => void }> = [];
+const dirs: Array<string> = [];
 
 afterAll(() => {
   for (const o of open) {
@@ -85,7 +85,7 @@ async function signIn(base: string, decide?: (html: string, ticket: string) => P
   });
   if (auth.status === 200) {
     const html = await auth.text();
-    const ticket = /name="ticket" value="([^"]+)"/.exec(html)![1]!;
+    const ticket = /name="ticket" value="([^"]+)"/.exec(html)![1];
     auth = decide ? await decide(html, ticket) : await fetch(base + '/pair', {
       method: 'POST', redirect: 'manual', body: new URLSearchParams({ ticket, keep: 'both' }),
     });
@@ -119,17 +119,17 @@ async function rpc(base: string, token: string, method: string, params: Record<s
   expect(res.status).toBe(200);
   const text = await res.text();
   const line = text.split('\n').find((l) => l.startsWith('data: '));
-  return JSON.parse(line ? line.slice(6) : text) as { result: Record<string, unknown> & { content?: { type: string; text?: string }[] } };
+  return JSON.parse(line ? line.slice(6) : text) as { result: Record<string, unknown> & { content?: Array<{ type: string; text?: string }> } };
 }
 
 async function callTool(base: string, token: string, name: string, args: Record<string, unknown>) {
   const { result } = await rpc(base, token, 'tools/call', { name, arguments: args });
-  return result as { structuredContent: Record<string, any>; content: { type: string; text?: string; data?: string }[]; isError?: boolean };
+  return result as { structuredContent: Record<string, any>; content: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
 }
 
-async function toolNames(base: string, token: string): Promise<string[]> {
+async function toolNames(base: string, token: string): Promise<Array<string>> {
   const { result } = await rpc(base, token, 'tools/list');
-  return (result.tools as { name: string }[]).map((t) => t.name);
+  return (result.tools as Array<{ name: string }>).map((t) => t.name);
 }
 
 describe('tool list', () => {
@@ -155,7 +155,7 @@ describe('tool list', () => {
     const discovery = await rpc(base, token, 'server/discover', {}, true);
     expect(discovery.result.supportedVersions).toContain('2026-07-28');
     const list = await rpc(base, token, 'tools/list', {}, true);
-    const tools = list.result.tools as { name: string; annotations: { readOnlyHint: boolean } }[];
+    const tools = list.result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean } }>;
     expect(tools.map((tool) => tool.name)).toEqual(await toolNames(base, token));
     expect(tools).toHaveLength(8);
     expect(tools.every((tool) => tool.annotations.readOnlyHint === (tool.name !== 'report_feedback'))).toBe(true);
@@ -214,10 +214,10 @@ describe('reading', () => {
 
   test('an unreadable Messages database fails only the tools that need it, naming the folder', async () => {
     const { base, token, fake } = await standup();
-    fake.errors.set('messages.history', -32002);
+    fake.errors.set('messages.history', -32_002);
     const res = await callTool(base, token, 'read_chat', { chat: 'group: Weekend Crew' });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toContain('~/Library/Messages');
+    expect(res.content[0].text).toContain('~/Library/Messages');
     expect((await callTool(base, token, 'search_contacts', { query: 'x' })).isError).toBeUndefined();
   });
 
@@ -234,10 +234,10 @@ describe('approval page', () => {
     const login = await fetch(`${base}/approvals/login`, {
       method: 'POST', redirect: 'manual', body: new URLSearchParams({ password: PASSWORD }),
     });
-    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const get = async (p: string) => (await fetch(`${base}${p}`, { headers: { cookie } })).text();
     const html = await get(path);
-    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
     const post = (p: string, values: Record<string, string> = {}) => fetch(`${base}${p}`, {
       method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ csrf, ...values }),
     });
@@ -248,7 +248,7 @@ describe('approval page', () => {
     const { base, token } = await standup({ MESSAGES_ALLOWLIST: '' });
     const owner = await ownerPage(base);
     const picker = await owner.get('/approvals/chats');
-    const old = /name="clientId" value="([^"]+)"/.exec(picker)![1]!;
+    const old = /name="clientId" value="([^"]+)"/.exec(picker)![1];
     const chosen = 'iMessage;-;+15551230001';
     for (const guid of [chosen, 'iMessage;+;chat100']) {
       expect((await owner.post('/approvals/chats/add', {clientId: old, guid})).status).toBe(303);
@@ -256,7 +256,7 @@ describe('approval page', () => {
     const next = await signIn(base, async (html, ticket) => {
       expect(html).toContain('Keep both');
       expect(html).toContain('Weekend Crew');
-      const id = /name="carry" value="([^"]+)"> Alex Sample/.exec(html)![1]!;
+      const id = /name="carry" value="([^"]+)"> Alex Sample/.exec(html)![1];
       const body = new URLSearchParams({ticket, old, carry: id});
       expect((await fetch(base + '/pair', {method: 'POST', headers: {origin: 'https://other.example'}, body})).status).toBe(403);
       const result = await fetch(base + '/pair', {method: 'POST', redirect: 'manual', body});
@@ -270,7 +270,7 @@ describe('approval page', () => {
     expect(visible.map((c: { guid: string }) => c.guid)).toEqual([chosen]);
     const manage = await owner.get('/approvals/connections');
     expect(manage).toContain('Last used');
-    const clientId = /name="clientId" value="([^"]+)"/.exec(manage)![1]!;
+    const clientId = /name="clientId" value="([^"]+)"/.exec(manage)![1];
     expect((await owner.post('/approvals/connections/disconnect', {clientId, csrf:'wrong'})).status).toBe(403);
     expect((await owner.post('/approvals/connections/disconnect', {clientId})).status).toBe(303);
     expect((await probe(next)).status).toBe(401);
@@ -336,7 +336,7 @@ describe('approval page', () => {
     expect(await owner.get('/approvals/chats')).not.toContain('<select');
     await toolNames(base, token);
     const picker = await owner.get('/approvals/chats');
-    const clientId = /name="clientId" value="([^"]+)"/.exec(picker)![1]!;
+    const clientId = /name="clientId" value="([^"]+)"/.exec(picker)![1];
     const byName = await (await owner.post('/approvals/chats/find', { clientId, query: 'robin example-smith' })).text();
     expect(byName).toContain('<bdi>Robin Example-Smith</bdi>');
     expect(byName).toContain('SMS;-;+15551230001');
@@ -356,8 +356,8 @@ describe('approval page', () => {
     }
     expect((await callTool(base, token, 'list_chats', {})).structuredContent.chats).toHaveLength(1);
     const dashboard = await owner.get('/approvals');
-    expect(dashboard).toContain(new Date(NOW.getTime() + 24 * 3600_000).toISOString());
-    const tempId = /name="id" value="([^"]+)"/.exec(dashboard)![1]!;
+    expect(dashboard).toContain(new Date(NOW.getTime() + 24 * 3_600_000).toISOString());
+    const tempId = /name="id" value="([^"]+)"/.exec(dashboard)![1];
     expect((await owner.post('/approvals/grants/remove', { id: tempId })).status).toBe(303);
     expect((await callTool(base, token, 'list_chats', {})).structuredContent.chats).toBeEmpty();
     const request = (await callTool(base, token, 'read_chat', { chat: fields.guid })).structuredContent.approval_required;
@@ -366,7 +366,7 @@ describe('approval page', () => {
     const chats = (await callTool(base, token, 'list_chats', {})).structuredContent.chats;
     expect(chats.map((c: { guid: string }) => c.guid)).toEqual([fields.guid]);
     // The prior link was consumed by the owner's selection and cannot be reused after revocation.
-    const id = /name="id" value="([^"]+)"/.exec(await owner.get('/approvals'))![1]!;
+    const id = /name="id" value="([^"]+)"/.exec(await owner.get('/approvals'))![1];
     expect((await owner.post('/approvals/grants/remove', { id })).status).toBe(303);
     expect((await owner.post(`${new URL(request.url).pathname}/always`)).status).toBe(404);
     expect((await callTool(base, token, 'list_chats', {})).structuredContent.chats).toBeEmpty();
@@ -399,12 +399,12 @@ describe('approval page', () => {
       body: new URLSearchParams({ password: PASSWORD, next: path }),
     });
     expect(login.status).toBe(303);
-    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
 
     const pageRes = await fetch(`${base}${path}`, { headers: { cookie } });
     const html = await pageRes.text();
     expect(html).toContain('stranger@example.com');
-    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
 
     const noCsrf = await fetch(`${base}${path}/allow`, {
       method: 'POST',
@@ -455,11 +455,11 @@ describe('approval page', () => {
     const login = await fetch(`${base}/approvals/login`, {
       method: 'POST', redirect: 'manual', body: new URLSearchParams({ password: PASSWORD }),
     });
-    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const html = await (await fetch(url, { headers: { cookie } })).text();
     expect(html).toContain('my reply');
     expect(html).toContain('up to 2 matching messages');
-    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
     const allow = (value: string) => fetch(`${url}/allow`, {
       method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams({ csrf: value }),
     });
@@ -489,11 +489,11 @@ describe('approval page', () => {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ password: PASSWORD }),
     });
-    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const html = await (await fetch(`${base}${path}`, { headers: { cookie } })).text();
     expect(html).toContain('&lt;b&gt;hi&lt;/b&gt;');
     expect(fake.writes.some((w) => w.method === 'send')).toBe(false);
-    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
     const send = await fetch(`${base}${path}/send`, {
       method: 'POST',
       headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' },

@@ -42,13 +42,13 @@ export class SavedGrants {
       .run(reader.clientId, reader.clientName ?? null, now?.getTime() ?? null);
   }
 
-  connections(): Connection[] {
+  connections(): Array<Connection> {
     return this.db.query<{ clientId: string; clientName: string | null; lastUsed: number | null }, []>(
       'SELECT clientId, clientName, lastUsed FROM connections ORDER BY clientName COLLATE NOCASE, clientId',
     ).all().map(({ clientId, clientName, lastUsed }) => ({ clientId, clientName: clientName ?? undefined, lastUsed }));
   }
 
-  list(): SavedGrant[] {
+  list(): Array<SavedGrant> {
     return this.db.query<SavedGrant, []>(`SELECT g.*, c.clientName FROM read_grants g JOIN connections c USING (clientId)
       ORDER BY g.chatName COLLATE NOCASE, c.clientName COLLATE NOCASE`).all();
   }
@@ -71,7 +71,7 @@ export class SavedGrants {
     this.db.query('DELETE FROM read_grants WHERE id = ?').run(id);
   }
 
-  retire(old: string, next: Reader | undefined, selected: string[], revoke: () => void): void {
+  retire(old: string, next: Reader | undefined, selected: Array<string>, revoke: () => void): void {
     this.db.transaction(() => {
       if (next) {
         this.remember(next);

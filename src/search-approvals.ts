@@ -1,6 +1,6 @@
 // ABOUTME: Holds time-limited approval requests for a single search across chats. Each approval belongs to
 // an authenticated connection, an exact query and a fixed time window. It never grants access to a chat.
-import { randomBytes } from 'crypto';
+import { randomBytes } from 'node:crypto';
 import type { Reader } from './access.js';
 import type { Imsg } from './imsg.js';
 import type { Message } from './types.js';
@@ -23,7 +23,7 @@ export interface SearchRequest {
 type SearchResult =
   | { kind: 'unavailable' }
   | { kind: 'pending'; request: SearchRequest }
-  | { kind: 'results'; messages: Message[]; capped: boolean };
+  | { kind: 'results'; messages: Array<Message>; capped: boolean };
 
 export class SearchApprovals {
   private readonly requests = new Map<string, SearchRequest>();
@@ -33,7 +33,7 @@ export class SearchApprovals {
     this.lookbackMs = Math.min(maxDays ?? 30, 30) * 24 * 60 * 60 * 1000;
   }
 
-  list(now: Date): SearchRequest[] {
+  list(now: Date): Array<SearchRequest> {
     for (const [id, request] of this.requests) {
       if (request.expiresAt <= now) this.requests.delete(id);
     }

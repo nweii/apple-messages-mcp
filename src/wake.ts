@@ -38,7 +38,7 @@ export function watchSleep(opts: {
       // The tick that should have run is the last moment the process was known to be awake.
       last = { from: new Date(lastTick.getTime() + tickMs), to: now };
       console.log(`[wake] slept from about ${last.from.toISOString()} until ${now.toISOString()}; restarting imsg`);
-      Promise.resolve(opts.onWake()).catch((err) => console.error('[wake] onWake failed:', err));
+      Promise.resolve(opts.onWake()).catch((error: unknown) => console.error('[wake] onWake failed:', error));
     }
     lastTick = now;
   }

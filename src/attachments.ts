@@ -1,7 +1,7 @@
 // ABOUTME: Turns one permitted attachment into MCP content: images (HEIC→JPEG via sips), PDFs as embedded
 // resources, text as text, voice memos as audio, video as a poster frame. Enforces the size cap and the root.
-import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'fs/promises';
-import { extname, join, sep } from 'path';
+import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { extname, join, sep } from 'node:path';
 import type { AttachmentMeta } from './types.js';
 
 export type AttachmentContent =
@@ -43,18 +43,18 @@ export async function resolveInsideRoot(path: string, root: string): Promise<str
   try {
     rootReal = await realpath(root);
     real = await realpath(path);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     if (code === 'EPERM' || code === 'EACCES') {
       throw new AttachmentsUnreadable(`Can't read ${root}. Grant Full Disk Access to the server binary for ~/Library/Messages.`);
     }
-    throw err;
+    throw error;
   }
   if (!real.startsWith(rootReal + sep)) throw new AttachmentOutsideRoot('Attachment path is outside the Messages attachments folder.');
   return real;
 }
 
-async function run(cmd: string[]): Promise<boolean> {
+async function run(cmd: Array<string>): Promise<boolean> {
   const proc = Bun.spawn(cmd, { stdout: 'ignore', stderr: 'ignore' });
   const timer = setTimeout(() => proc.kill(), 30_000);
   const code = await proc.exited;
@@ -102,9 +102,10 @@ export async function loadAttachment(
   let path: string;
   try {
     path = await resolveInsideRoot(meta.path, opts.attachmentsRoot);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'metadata_only', reason: 'missing' };
-    throw err;
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    if (code === 'ENOENT') return { kind: 'metadata_only', reason: 'missing' };
+    throw error;
   }
   const size = (await stat(path)).size;
   const kind = kindOf(meta, path);
@@ -149,7 +150,7 @@ export async function loadAttachment(
         },
       };
     case 'text':
-      return { kind: 'content', content: { type: 'text', text: await readFile(path, 'utf-8') } };
+      return { kind: 'content', content: { type: 'text', text: await readFile(path, 'utf8') } };
     default:
       return { kind: 'metadata_only', reason: 'unsupported_type' };
   }

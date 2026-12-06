@@ -1,9 +1,9 @@
 // ABOUTME: Test preload: marks the process as a test run and points the OAuth token store at a disposable temp
 // directory before any test imports the app, so tests never write next to the repo or a real store.
 import { afterAll } from 'bun:test';
-import { mkdtempSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-test-'));
 process.env.MESSAGES_TEST = '1';

@@ -11,17 +11,26 @@ export function normalizeHandle(raw: string): Handle | null {
   if (!s) return null;
   if (s.includes('@')) {
     const email = s.toLowerCase();
+    // SAFETY: trimmed, lowercased email matching the address pattern satisfies Handle.
     return /^[^\s@]+@[^\s@]+$/.test(email) ? (email as Handle) : null;
   }
-  if (!/^\+?[\d\s().\-]+$/.test(s)) return null;
-  const digits = s.replace(/\D/g, '');
+  if (!/^\+?[\d\s().-]+$/.test(s)) return null;
+  const digits = s.replaceAll(/\D/g, '');
   if (digits.length < 3) return null;
-  if (s.startsWith('+')) return `+${digits}` as Handle;
-  if (digits.length === 10) return `+1${digits}` as Handle;
+  if (s.startsWith('+')) {
+    // SAFETY: digits is a non-empty numeric E.164-style phone string prefixed with '+'.
+    return `+${digits}` as Handle;
+  }
+  if (digits.length === 10) {
+    // SAFETY: 10-digit bare phone number normalized with '+1' satisfies Handle.
+    return `+1${digits}` as Handle;
+  }
+  // SAFETY: 3+ digit phone string prefixed with '+' satisfies Handle.
   return `+${digits}` as Handle;
 }
 
 /** Normalizes a handle imsg reported; keeps unusual handles (business chat URNs) as-is rather than dropping them. */
 export function handleFromWire(raw: string): Handle {
+  // SAFETY: wire handles that are not phone/email (e.g. business chat URNs) are branded after trim/lowercase.
   return normalizeHandle(raw) ?? (raw.trim().toLowerCase() as Handle);
 }

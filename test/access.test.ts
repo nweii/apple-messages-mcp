@@ -44,7 +44,7 @@ describe('allowlist grammar', () => {
     const { entries } = parseAllowlist('+15551230001, group: Nobody, group: +15551230003 & b@example.com');
     const { guids, problems } = resolveAllowlist(entries, chats);
     // The handle names both its iMessage and SMS threads.
-    expect([...guids].sort() as string[]).toEqual(['SMS;-;+15551230001', 'iMessage;+;chat200', 'iMessage;-;+15551230001']);
+    expect([...guids].sort() as Array<string>).toEqual(['SMS;-;+15551230001', 'iMessage;+;chat200', 'iMessage;-;+15551230001']);
     expect(problems).toEqual([
       { raw: '+15551230001', matches: 2 },
       { raw: 'group: Nobody', matches: 0 },

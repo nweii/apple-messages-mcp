@@ -13,6 +13,7 @@
     "list-chats": "bun run scripts/list-chats.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint .",
     "audit": "bun audit"
   },
   "dependencies": {
@@ -22,10 +23,14 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.1.0",
     "@modelcontextprotocol/client": "2.3.1",
+    "@oxlint/plugins": "1.94.0",
     "@types/express": "^5.0.1",
     "@types/node": "^22.0.0",
     "bun-types": "^1.1.0",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs3",
     "typescript": "5.9.3"
   }
 }

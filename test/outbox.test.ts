@@ -1,7 +1,7 @@
 // ABOUTME: Send modes end to end through the outbox with a fake imsg: approve drafts everything, allowlist
 // sends at once only to allowlisted chats, direct sends at once; expiry, double approval, the cap, uncertainty.
 import { describe, expect, test } from 'bun:test';
-import { tmpdir } from 'os';
+import { tmpdir } from 'node:os';
 import { createAccess } from '../src/access.ts';
 import { createImsg } from '../src/imsg.ts';
 import { createOutbox, decideDelivery } from '../src/outbox.ts';
@@ -14,14 +14,14 @@ const MIN = 60 * 1000;
 
 function setup(mode: SendOn['mode'], perHour = 20) {
   const fake = fakeImsg();
-  const send = { mode, perHour, draftMinutes: 60 } as SendOn;
+  const send = { mode, perHour, draftMinutes: 60 };
   const imsg = createImsg({ spawn: fake.spawn, send });
   const access = createAccess({
     config: { access: 'ask', allowlistText: 'group: Weekend Crew', approvalHours: 24, maxDays: 30, baseUrl: 'https://msg.example.test' },
     listAllChats: () => imsg.listAllChats(),
     now: () => NOW,
   });
-  const events: SendAuditEvent[] = [];
+  const events: Array<SendAuditEvent> = [];
   const outbox = createOutbox({ send, access, imsg, baseUrl: 'https://msg.example.test', tempRoot: tmpdir(), audit: (e) => events.push(e) });
   const sends = () => fake.writes.filter((w) => w.method === 'send');
   return { fake, outbox, events, sends };
@@ -53,7 +53,7 @@ describe('approve mode', () => {
     const id = outcome.approvalUrl.split('/').pop()!;
     expect((await outbox.approve(id, NOW))?.status).toBe('sent');
     expect(sends()).toHaveLength(1);
-    expect(sends()[0]!.params).toMatchObject({ chat_guid: 'iMessage;+;chat100', text: 'hello' });
+    expect(sends()[0].params).toMatchObject({ chat_guid: 'iMessage;+;chat100', text: 'hello' });
   });
 
   test('approving twice sends once', async () => {
@@ -61,7 +61,7 @@ describe('approve mode', () => {
     const o = await outbox.submit(toGroup, null, NOW);
     const id = (o as { approvalUrl: string }).approvalUrl.split('/').pop()!;
     const [a, b] = await Promise.all([outbox.approve(id, NOW), outbox.approve(id, NOW)]);
-    expect([a?.status, b?.status].sort()).toEqual(['sending', 'sent']);
+    expect([a?.status, b?.status].sort((x, y) => String(x).localeCompare(String(y)))).toEqual(['sending', 'sent']);
     expect((await outbox.approve(id, NOW))?.status).toBe('sent');
     expect(sends()).toHaveLength(1);
   });
@@ -91,14 +91,14 @@ describe('direct mode', () => {
   test('sends at once, including to a new recipient', async () => {
     const { outbox, sends, events } = setup('direct');
     expect((await outbox.submit(toNew, null, NOW)).kind).toBe('sent');
-    expect(sends()[0]!.params).toMatchObject({ to: '+15551239999' });
+    expect(sends()[0].params).toMatchObject({ to: '+15551239999' });
     expect(events[0]).toMatchObject({ recipients: ['+15551239999'], outcome: 'sent', mode: 'direct' });
     expect(JSON.stringify(events)).not.toContain('hello');
   });
 
   test('-32001 is reported as uncertain and never retried', async () => {
     const { outbox, fake, sends } = setup('direct');
-    fake.errors.set('send', -32001);
+    fake.errors.set('send', -32_001);
     expect((await outbox.submit(toNew, null, NOW)).kind).toBe('uncertain');
     expect(sends()).toHaveLength(1);
   });
@@ -108,7 +108,7 @@ describe('direct mode', () => {
     const file = { filename: '../../evil.png', bytes: new Uint8Array([1, 2, 3]), mimeType: null };
     expect((await outbox.submit({ target: toNew.target, text: 'caption', files: [file] }, null, NOW)).kind).toBe('sent');
     expect(sends().map((s) => Object.keys(s.params).sort())).toEqual([['file', 'to'], ['text', 'to']]);
-    expect(String(sends()[0]!.params.file)).toEndWith('/0-evil.png');
+    expect(String(sends()[0].params.file)).toEndWith('/0-evil.png');
   });
 });
 
@@ -124,7 +124,7 @@ describe('hourly cap', () => {
   for (const mode of ['approve', 'allowlist', 'direct'] as const) {
     test(`stops sends in ${mode} mode`, async () => {
       const { outbox, sends } = setup(mode, 2);
-      const results: string[] = [];
+      const results: Array<string> = [];
       for (let i = 0; i < 3; i++) {
         const o = await outbox.submit(toGroup, null, NOW);
         if (o.kind === 'draft') {

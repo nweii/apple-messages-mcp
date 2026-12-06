@@ -11,10 +11,10 @@ import type { Deps } from './index.js';
 export const MAX_FILES = 5;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-export function decodeFiles(files: { filename: string; data_base64: string }[], maxBytes: number): OutgoingFile[] {
+export function decodeFiles(files: Array<{ filename: string; data_base64: string }>, maxBytes: number): Array<OutgoingFile> {
   if (files.length > MAX_FILES) throw new ToolFailure(`At most ${MAX_FILES} attachments per message.`);
   const decoded = files.map((f) => {
-    const clean = f.data_base64.replace(/\s+/g, '');
+    const clean = f.data_base64.replaceAll(/\s+/g, '');
     if (!BASE64.test(clean) || clean.length % 4 === 1) throw new ToolFailure(`${f.filename}: data_base64 is not valid base64.`);
     const bytes = Buffer.from(clean, 'base64');
     if (bytes.length === 0) throw new ToolFailure(`${f.filename}: attachment is empty.`);
@@ -47,7 +47,7 @@ export function registerSendTool(server: McpServer, outbox: Outbox, deps: Deps, 
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args: { to: string; text?: string; attachments?: { filename: string; data_base64: string }[] }) => {
+    async (args: { to: string; text?: string; attachments?: Array<{ filename: string; data_base64: string }> }) => {
       const files = decodeFiles(args.attachments ?? [], deps.config.attachmentMaxBytes);
       const outcome = await outbox.submit({ target: args.to, text: args.text ?? null, files }, caller?.clientName ?? null, deps.now());
       const audit = { attachments: files.length, outcome: outcome.kind };

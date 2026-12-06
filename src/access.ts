@@ -1,6 +1,6 @@
 // ABOUTME: Decides which chats are readable. Owns the resolved allowlist, the one-off grants and pending
 // read requests, and the MAX_DAYS floor. It is the only module that mints a Permit.
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Caller } from 'mcp-server-kit';
 import type { AccessMode, Config } from './config.js';
 import type { Imsg } from './imsg.js';
@@ -13,7 +13,7 @@ import type { Chat, ChatGuid, Handle, Message, Permit, SendTarget } from './type
 export type AllowlistEntry =
   | { kind: 'handle'; raw: string; handle: Handle } // 1:1 chats with this handle
   | { kind: 'groupName'; raw: string; name: string } // `group: Weekend Crew`
-  | { kind: 'groupMembers'; raw: string; members: Handle[] } // `group: +1555… & a@b.com`, exact set
+  | { kind: 'groupMembers'; raw: string; members: Array<Handle> } // `group: +1555… & a@b.com`, exact set
   | { kind: 'guid'; raw: string; guid: ChatGuid };
 
 const GUID_PATTERN = /^[A-Za-z]+;[+-];\S+$/;
@@ -22,14 +22,18 @@ const GUID_PATTERN = /^[A-Za-z]+;[+-];\S+$/;
 export function parseEntry(raw: string): AllowlistEntry | null {
   const s = raw.trim();
   if (!s) return null;
-  if (GUID_PATTERN.test(s)) return { kind: 'guid', raw: s, guid: s as ChatGuid };
+  if (GUID_PATTERN.test(s)) {
+    // SAFETY: GUID_PATTERN verifies `<service>;<+|->;<id>` before branding as ChatGuid.
+    return { kind: 'guid', raw: s, guid: s as ChatGuid };
+  }
   const group = /^group\s*:\s*(.+)$/i.exec(s);
   if (group) {
-    const body = group[1]!.trim();
+    const body = group[1].trim();
     if (body.includes('&')) {
       const members = body.split('&').map((m) => normalizeHandle(m));
       if (members.some((m) => m === null)) return null;
-      return { kind: 'groupMembers', raw: s, members: [...new Set(members as Handle[])].sort() };
+      // SAFETY: the null check above guarantees every element in `members` is a Handle.
+      return { kind: 'groupMembers', raw: s, members: [...new Set(members as Array<Handle>)].sort() };
     }
     return { kind: 'groupName', raw: s, name: body };
   }
@@ -38,9 +42,9 @@ export function parseEntry(raw: string): AllowlistEntry | null {
 }
 
 /** Comma- or newline-separated text → entries. Unparseable entries are returned as errors, not dropped silently. */
-export function parseAllowlist(text: string): { entries: AllowlistEntry[]; errors: string[] } {
-  const entries: AllowlistEntry[] = [];
-  const errors: string[] = [];
+export function parseAllowlist(text: string): { entries: Array<AllowlistEntry>; errors: Array<string> } {
+  const entries: Array<AllowlistEntry> = [];
+  const errors: Array<string> = [];
   for (const piece of text.split(/[,\n]/)) {
     if (!piece.trim()) continue;
     const entry = parseEntry(piece);
@@ -50,14 +54,14 @@ export function parseAllowlist(text: string): { entries: AllowlistEntry[]; error
   return { entries, errors };
 }
 
-function sameMembers(a: readonly Handle[], b: readonly Handle[]): boolean {
+function sameMembers(a: ReadonlyArray<Handle>, b: ReadonlyArray<Handle>): boolean {
   if (a.length !== b.length) return false;
   const sorted = [...b].sort();
   return [...a].sort().every((h, i) => h === sorted[i]);
 }
 
 /** Every chat an entry names. A handle names all 1:1 chats with it (iMessage and SMS threads are separate chats). */
-export function matchEntry(entry: AllowlistEntry, chats: readonly Chat[]): Chat[] {
+export function matchEntry(entry: AllowlistEntry, chats: ReadonlyArray<Chat>): Array<Chat> {
   switch (entry.kind) {
     case 'guid':
       return chats.filter((c) => c.guid === entry.guid);
@@ -75,13 +79,13 @@ export function matchEntry(entry: AllowlistEntry, chats: readonly Chat[]): Chat[
 export interface Resolution {
   guids: ReadonlySet<ChatGuid>;
   /** Entries matching zero chats or more than one, for the startup log. Raw entry text is the operator's own config. */
-  problems: { raw: string; matches: number }[];
+  problems: Array<{ raw: string; matches: number }>;
 }
 
 /** Entries × current chats → allowed guids. Pure; called at load and again after each refresh. */
-export function resolveAllowlist(entries: readonly AllowlistEntry[], chats: readonly Chat[]): Resolution {
+export function resolveAllowlist(entries: ReadonlyArray<AllowlistEntry>, chats: ReadonlyArray<Chat>): Resolution {
   const guids = new Set<ChatGuid>();
-  const problems: { raw: string; matches: number }[] = [];
+  const problems: Array<{ raw: string; matches: number }> = [];
   for (const entry of entries) {
     const matches = matchEntry(entry, chats);
     for (const c of matches) guids.add(c.guid);
@@ -140,27 +144,27 @@ export type TargetResolution = { target: SendTarget; standing: Standing } | { er
 
 export interface Access {
   /** Chats for list_chats: allowlisted + granted (every chat in `all` mode). */
-  visibleChats(now: Date, reader?: Reader): Promise<Chat[]>;
+  visibleChats(now: Date, reader?: Reader): Promise<Array<Chat>>;
   /** Look up a chat by guid or any allowlist entry form and decide. Creates/reuses a ReadRequest in ask mode. */
   check(chatRef: string, now: Date, reader?: Reader | null): Promise<ReadVerdict>;
   /** Drop search hits outside readable chats or before the MAX_DAYS floor. */
-  filterSearch(messages: readonly Message[], now: Date, reader?: Reader): Promise<{ kept: Message[]; dropped: number }>;
+  filterSearch(messages: ReadonlyArray<Message>, now: Date, reader?: Reader): Promise<{ kept: Array<Message>; dropped: number }>;
   /** Search readable history without exposing whether a term occurs in other chats. */
-  search(imsg: Pick<Imsg, 'history' | 'searchAll'>, query: string, limit: number, now: Date, reader?: Reader): Promise<{ messages: Message[]; capped: boolean }>;
+  search(imsg: Pick<Imsg, 'history' | 'searchAll'>, query: string, limit: number, now: Date, reader?: Reader): Promise<{ messages: Array<Message>; capped: boolean }>;
   /** For outbox.ts: resolve a send target string and report its standing. */
   resolveTarget(target: string, now: Date, reader?: Reader): Promise<TargetResolution>;
 
   // Approval page only. No tool imports these paths.
-  pendingRequests(now: Date): ReadRequest[];
+  pendingRequests(now: Date): Array<ReadRequest>;
   getRequest(id: string, now: Date): ReadRequest | null;
-  grants(now: Date): Grant[];
+  grants(now: Date): Array<Grant>;
   /** Idempotent: a second call for the same request returns the existing grant. */
   approveRequest(requestId: string, now: Date): Grant | null;
   denyRequest(requestId: string): void;
-  retireReader(old: string, next: Reader | undefined, selected: string[]): void;
+  retireReader(old: string, next: Reader | undefined, selected: Array<string>): void;
   revokeGrant(id: string): void;
-  configuredChats(): Chat[];
-  findOwnerChats(query: string, resolveLabels?: (handles: string[]) => Map<string, string>): Promise<Chat[]>;
+  configuredChats(): Array<Chat>;
+  findOwnerChats(query: string, resolveLabels?: (handles: Array<string>) => Map<string, string>): Promise<Array<Chat>>;
   /** Only the signed-in owner's forms call these. They grant reads, regardless of send mode. */
   alwaysAllowRequest(id: string, now: Date): boolean;
   allowOwnerSelection(guid: string, reader: Reader, duration?: 'temporary' | 'always'): Promise<boolean>;
@@ -190,14 +194,14 @@ const SEARCH_ROWS_PER_CHAT = 1000;
 
 export function createAccess(deps: {
   config: Pick<Config, 'access' | 'allowlistText' | 'approvalHours' | 'maxDays' | 'baseUrl'>;
-  listAllChats: () => Promise<Chat[]>;
+  listAllChats: () => Promise<Array<Chat>>;
   saved?: SavedGrants;
   now?: () => Date;
 }): Access {
   const { config } = deps;
   const clock = deps.now ?? (() => new Date());
   const { entries } = parseAllowlist(config.allowlistText);
-  let chats: Chat[] = [];
+  let chats: Array<Chat> = [];
   let allowed: ReadonlySet<ChatGuid> = new Set();
   let loaded = false;
   let lastRefreshAt = 0;
@@ -243,7 +247,7 @@ export function createAccess(deps: {
   }
 
   /** Chats a reference names, most recently active first. Refreshes once (rate limited) when nothing matches. */
-  async function lookup(ref: string): Promise<Chat[]> {
+  async function lookup(ref: string): Promise<Array<Chat>> {
     await ensureLoaded();
     const entry = parseEntry(ref);
     if (!entry) return [];
@@ -256,6 +260,7 @@ export function createAccess(deps: {
   }
 
   function mint(chat: Chat, via: Permit['via'], now: Date): Permit {
+    // SAFETY: access.ts is the sole Permit minter (enforced by test/structure.test.ts), called only after standing checks pass.
     return { chat, via, earliest: earliestAllowed(config.maxDays, now) } as Permit;
   }
 
@@ -272,7 +277,7 @@ export function createAccess(deps: {
     return true;
   }
 
-  function openRequests(now: Date): ReadRequest[] {
+  function openRequests(now: Date): Array<ReadRequest> {
     prune(now);
     return [...requests.values()];
   }
@@ -302,7 +307,7 @@ export function createAccess(deps: {
     return grant;
   }
 
-  async function filterSearch(messages: readonly Message[], now: Date, reader?: Reader) {
+  async function filterSearch(messages: ReadonlyArray<Message>, now: Date, reader?: Reader) {
     await ensureLoaded();
     const floor = earliestAllowed(config.maxDays, now);
     const saved = reader && deps.saved?.forClient(reader.clientId);
@@ -346,7 +351,7 @@ export function createAccess(deps: {
         return { messages: kept.slice(0, limit), capped: kept.length > limit || hits.length === 100 };
       }
       const term = query.toLowerCase();
-      const matches: Message[] = [];
+      const matches: Array<Message> = [];
       let capped = false;
       for (const chat of await visibleChats(now, reader)) {
         const standing = standingOf(chat.guid, clock(), reader?.clientId);
@@ -425,7 +430,7 @@ export function createAccess(deps: {
       const term = query.trim().toLowerCase();
       if (!term || !deps.saved) return [];
       await refresh();
-      const digits = /^[+\d ().-]+$/.test(term) ? term.replace(/\D/g, '') : '';
+      const digits = /^[+\d ().-]+$/.test(term) ? term.replaceAll(/\D/g, '') : '';
       const eligible = chats.filter(chat => !allowed.has(chat.guid));
       const handles = [...new Set(eligible.flatMap(chat => chat.participants))];
       const names = resolveLabels?.(handles);

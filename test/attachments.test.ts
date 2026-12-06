@@ -1,9 +1,9 @@
 // ABOUTME: Attachment loading: the path must resolve inside the attachments root (symlinks included), the size
 // cap and metadata mode return metadata only, and attachment refs reject malformed input.
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { encodeAttachmentRef, parseAttachmentRef } from '../src/attachment-ref.ts';
 import { AttachmentOutsideRoot, loadAttachment } from '../src/attachments.ts';
 import type { AttachmentMeta, AttachmentRef, ChatGuid, MessageId } from '../src/types.ts';
@@ -41,7 +41,7 @@ test('over the cap, missing, metadata mode and unknown types return metadata onl
 });
 
 test('attachment refs round-trip and reject garbage', () => {
-  const parts = { chatGuid: 'iMessage;+;chat1' as ChatGuid, messageId: 42 as MessageId, createdAtMs: 1700000000000, index: 2 };
+  const parts = { chatGuid: 'iMessage;+;chat1' as ChatGuid, messageId: 42 as MessageId, createdAtMs: 1_700_000_000_000, index: 2 };
   expect(parseAttachmentRef(encodeAttachmentRef(parts))).toEqual(parts);
   expect(parseAttachmentRef('not/base64!')).toBeNull();
   expect(parseAttachmentRef(Buffer.from('a\nb\nc').toString('base64url'))).toBeNull();

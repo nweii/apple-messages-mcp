@@ -2,8 +2,9 @@
 // The HTTP layer checks sign-in and CSRF while the underlying stores enforce each decision.
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { chatLabel, type Access, type Reader } from './access.js';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chatLabel } from './access.js';
+import type { Access, Reader } from './access.js';
 import type { Config } from './config.js';
 import type { Connection, SavedGrants } from './saved-grants.js';
 import type { Chat } from './types.js';
@@ -20,9 +21,14 @@ const IMAGE_PREVIEW = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const indexLink = '<a href="/approvals">All approvals</a>';
 
 function constantTimeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a, 'utf-8');
-  const bb = Buffer.from(b, 'utf-8');
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
   return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
+
+function formBody(req: Request): Record<string, unknown> {
+  // SAFETY: Express urlencoded/json middleware parses form posts into a plain object; non-objects collapse to {}.
+  return req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
 }
 
 function readCookie(req: Request, name: string): string | null {
@@ -58,9 +64,9 @@ export function approvalsRouter(deps: {
   /** null when MESSAGES_SEND=off: draft routes answer 404. */
   outbox: Outbox | null;
   saved?: SavedGrants;
-  contactLabels?: (labels: string[]) => Map<string, string>;
+  contactLabels?: (labels: Array<string>) => Map<string, string>;
   config: Pick<Config, 'approvalPassword' | 'approvalBaseUrl' | 'approvalHours' | 'access' | 'maxDays' | 'attachments'>;
-  connections: () => Connection[];
+  connections: () => Array<Connection>;
   disconnect: (id: string) => void;
   /** Random per process: a restart signs the user out, matching in-memory grants and drafts. */
   sessionSecret?: Buffer;
@@ -142,13 +148,13 @@ ${error ? `<p id="login-error" class="error" role="alert">${escapeHtml(error)}</
     const now = clock().getTime();
     const entry = attempts.get(ip);
     const record = entry && entry.resetAt > now ? entry : { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-    const body = (req.body ?? {}) as Record<string, string>;
+    const body = formBody(req);
     const next = typeof body.next === 'string' && /^\/approvals(\/[A-Za-z0-9_\-/]*)?$/.test(body.next) ? body.next : '/approvals';
     if (record.count >= LOGIN_MAX_ATTEMPTS) {
       res.status(429).send(loginPage(next, 'Too many attempts. Try again in a few minutes.'));
       return;
     }
-    if (!constantTimeEqual(String(body.password ?? ''), deps.config.approvalPassword)) {
+    if (!constantTimeEqual(typeof body.password === 'string' ? body.password : '', deps.config.approvalPassword)) {
       record.count++;
       attempts.set(ip, record);
       res.status(401).send(loginPage(next, 'Incorrect password.'));
@@ -166,12 +172,13 @@ ${error ? `<p id="login-error" class="error" role="alert">${escapeHtml(error)}</
   router.use((req: Request, res: Response, next: NextFunction) => {
     const s = session(req);
     if (!s) {
-      if (req.method === 'GET') res.status(401).send(loginPage(req.originalUrl.split('?')[0]!));
+      if (req.method === 'GET') res.status(401).send(loginPage(req.originalUrl.split('?')[0]));
       else res.status(401).send(loginPage('/approvals', 'Your session ended. Sign in again.'));
       return;
     }
     if (req.method === 'POST') {
-      const token = String((req.body as Record<string, unknown> | undefined)?.csrf ?? '');
+      const csrf = formBody(req).csrf;
+      const token = typeof csrf === 'string' ? csrf : '';
       if (!constantTimeEqual(token, s.csrf)) {
         res.status(403).send(page('Forbidden', '<p>Missing or invalid form token. Reload the page and try again.</p>'));
         return;
@@ -238,7 +245,8 @@ ${button(req, '/approvals/connections/disconnect', 'Disconnect', { clientId: r.c
     res.send(page('Manage connections', `<h1>Manage connections</h1>${rows ? '<p>Disconnecting removes this connection and its chat grants.</p>' + rows : '<p>No paired clients.</p>'}`, indexLink));
   });
   router.post('/connections/disconnect', (req, res) => {
-    const reader = deps.connections().find(r => r.clientId === req.body?.clientId);
+    const clientId = formBody(req).clientId;
+    const reader = deps.connections().find(r => r.clientId === clientId);
     if (!reader) { res.sendStatus(404); return; }
     deps.disconnect(reader.clientId);
     res.redirect(303, '/approvals/connections');
@@ -264,8 +272,9 @@ ${readDecision(req, request.id)}`, indexLink,
   });
 
   router.post('/r/:id/allow', (req, res) => {
-    if (req.body?.duration === 'always') { approveAlways(req, res); return; }
-    if (req.body?.duration !== undefined && req.body.duration !== 'temporary') { res.sendStatus(400); return; }
+    const duration = formBody(req).duration;
+    if (duration === 'always') { approveAlways(req, res); return; }
+    if (duration !== undefined && duration !== 'temporary') { res.sendStatus(400); return; }
     const grant = deps.access.approveRequest(req.params.id, clock());
     if (!grant) {
       res.status(404).send(page('Not found', '<p>This request has expired or was already handled.</p>'));
@@ -289,13 +298,14 @@ ${readDecision(req, request.id)}`, indexLink,
   router.post('/r/:id/always', approveAlways);
 
   router.post('/grants/remove', (req, res) => {
-    const id = String((req.body as Record<string, unknown>).id ?? '');
+    const rawId = formBody(req).id;
+    const id = typeof rawId === 'string' ? rawId : '';
     if (id) deps.access.revokeGrant(id);
     res.redirect(303, '/approvals');
   });
 
   // Only the owner can search for chat names and choose a connection in advance of a read request.
-  function connectionLabel(reader: { clientId: string; clientName?: string | null }, readers: Reader[]): string {
+  function connectionLabel(reader: { clientId: string; clientName?: string | null }, readers: Array<Reader>): string {
     if (!reader.clientName) return reader.clientId;
     return readers.some((r) => r.clientId !== reader.clientId && r.clientName === reader.clientName)
       ? `${reader.clientName} · ${reader.clientId.slice(-8)}` : reader.clientName;
@@ -310,12 +320,12 @@ ${readDecision(req, request.id)}`, indexLink,
     return [chat.guid.split(';')[0], ...handles].filter(Boolean).join(' · ');
   }
 
-  function chatPicker(req: Request, readers: Reader[], query = '', selected?: Reader, chats?: Chat[]): string {
+  function chatPicker(req: Request, readers: Array<Reader>, query = '', selected?: Reader, chats?: Array<Chat>): string {
     const options = readers.map((r) =>
       `<option value="${escapeHtml(r.clientId)}"${r.clientId === selected?.clientId ? ' selected' : ''}>${escapeHtml(connectionLabel(r, readers))}</option>`,
     ).join('');
     const searchForm = `<form class="fields" method="post" action="/approvals/chats/find">${csrfField(req)}
-${readers.length === 1 ? `<p>Allow <strong>${escapeHtml(connectionLabel(readers[0]!, readers))}</strong> to read a chat.</p><input type="hidden" name="clientId" value="${escapeHtml(readers[0]!.clientId)}">` : `<label for="connection">Connection</label><select id="connection" name="clientId" required>${options}</select>`}
+${readers.length === 1 ? `<p>Allow <strong>${escapeHtml(connectionLabel(readers[0], readers))}</strong> to read a chat.</p><input type="hidden" name="clientId" value="${escapeHtml(readers[0].clientId)}">` : `<label for="connection">Connection</label><select id="connection" name="clientId" required>${options}</select>`}
 <label for="query">Chat name, phone number, or email</label><input id="query" name="query" type="search" value="${escapeHtml(query)}" maxlength="160" enterkeyhint="search" required>
 <button class="primary">Find chats</button></form>`;
     const temporary = new Map(deps.access.grants(clock()).filter(g => g.reader.clientId === selected?.clientId).map(g => [g.guid, g]));
@@ -343,9 +353,10 @@ ${grantActions(selected, c)}</div>`,
   });
   router.get('/chats', (req, res) => { res.send(chatPicker(req, deps.connections())); });
   router.post('/chats/find', async (req, res) => {
+    const body = formBody(req);
     const readers = deps.connections();
-    const reader = readers.find((r) => r.clientId === req.body?.clientId);
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const reader = readers.find((r) => r.clientId === body.clientId);
+    const query = typeof body.query === 'string' ? body.query.trim() : '';
     if (!reader || !query || query.length > 160) { res.sendStatus(400); return; }
     try {
       const chats = await deps.access.findOwnerChats(query, deps.contactLabels);
@@ -355,14 +366,15 @@ ${grantActions(selected, c)}</div>`,
     }
   });
   router.post('/chats/add', async (req, res, next) => {
-    const reader = deps.connections().find((r) => r.clientId === req.body?.clientId);
-    if (!reader || typeof req.body?.guid !== 'string') { res.sendStatus(400); return; }
-    const duration = req.body.duration === undefined ? 'always' : req.body.duration;
+    const body = formBody(req);
+    const reader = deps.connections().find((r) => r.clientId === body.clientId);
+    if (!reader || typeof body.guid !== 'string') { res.sendStatus(400); return; }
+    const duration = body.duration === undefined ? 'always' : body.duration;
     if (duration !== 'temporary' && duration !== 'always') { res.sendStatus(400); return; }
     try {
-      if (!(await deps.access.allowOwnerSelection(req.body.guid, reader, duration))) { res.sendStatus(404); return; }
+      if (!(await deps.access.allowOwnerSelection(body.guid, reader, duration))) { res.sendStatus(404); return; }
       res.redirect(303, '/approvals');
-    } catch (err) { next(err); }
+    } catch (error) { next(error); }
   });
 
   router.get('/s/:id', (req, res) => {
@@ -405,7 +417,9 @@ ${button(req, `/approvals/s/${search.id}/deny`, search.approved ? 'Revoke' : 'De
   });
 
   router.get('/d/:id', (req, res) => {
-    const v = deps.outbox!.get(req.params.id, clock());
+    const outbox = deps.outbox;
+    if (!outbox) { res.sendStatus(404); return; }
+    const v = outbox.get(req.params.id, clock());
     if (!v) {
       res.status(404).send(page('Not found', '<p>No such message.</p>'));
       return;
@@ -436,7 +450,9 @@ ${actions}<p><a href="/approvals">All approvals</a></p>`,
   });
 
   router.get('/d/:id/file/:n', (req, res) => {
-    const v = deps.outbox!.get(req.params.id, clock());
+    const outbox = deps.outbox;
+    if (!outbox) { res.sendStatus(404); return; }
+    const v = outbox.get(req.params.id, clock());
     const file = v?.draft.files[Number(req.params.n)];
     if (!file) {
       res.status(404).end();
@@ -450,7 +466,9 @@ ${actions}<p><a href="/approvals">All approvals</a></p>`,
   });
 
   router.post('/d/:id/send', async (req, res) => {
-    const result = await deps.outbox!.approve(req.params.id, clock());
+    const outbox = deps.outbox;
+    if (!outbox) { res.sendStatus(404); return; }
+    const result = await outbox.approve(req.params.id, clock());
     if (!result) {
       res.status(404).send(page('Not found', '<p>No such message.</p>'));
       return;
@@ -460,7 +478,9 @@ ${actions}<p><a href="/approvals">All approvals</a></p>`,
   });
 
   router.post('/d/:id/discard', (req, res) => {
-    deps.outbox!.discard(req.params.id, clock());
+    const outbox = deps.outbox;
+    if (!outbox) { res.sendStatus(404); return; }
+    outbox.discard(req.params.id, clock());
     res.redirect(303, '/approvals');
   });
 

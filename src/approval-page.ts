@@ -1,7 +1,7 @@
 // ABOUTME: Renders the shared, script-free document for the owner's Messages approval forms.
 // Dynamic text is escaped by the views before it is placed in the page.
 export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  return s.replaceAll(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 }
 
 const dateFormat = new Intl.DateTimeFormat('en-US', {

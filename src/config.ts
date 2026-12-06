@@ -1,8 +1,8 @@
 // ABOUTME: Parses MESSAGES_* and server env vars into one validated Config at startup. Every other module
 // receives the typed Config; none reads process.env. Invalid values fail startup rather than falling back.
 import { execFileSync } from 'node:child_process';
-import { homedir, userInfo } from 'os';
-import { join } from 'path';
+import { homedir, userInfo } from 'node:os';
+import { join } from 'node:path';
 
 export type AccessMode = 'allowlist' | 'ask' | 'all';
 export type AttachmentMode = 'none' | 'metadata' | 'contents';
@@ -54,15 +54,19 @@ function approvalPasswordFromKeychain(service: string): string {
   }).replace(/\r?\n$/, '');
 }
 
-function oneOf<T extends string>(env: Env, key: string, allowed: readonly T[], fallback: T, problems: string[]): T {
+function oneOf<T extends string>(env: Env, key: string, allowed: ReadonlyArray<T>, fallback: T, problems: Array<string>): T {
   const raw = env[key]?.trim().toLowerCase();
   if (!raw) return fallback;
-  if ((allowed as readonly string[]).includes(raw)) return raw as T;
+  // SAFETY: every element of `allowed` is a T; widening to ReadonlyArray<string> only enables includes().
+  if ((allowed as ReadonlyArray<string>).includes(raw)) {
+    // SAFETY: `raw` was just proven to be an element of `allowed` (ReadonlyArray<T>).
+    return raw as T;
+  }
   problems.push(`${key} must be one of ${allowed.join('|')}, got "${raw}"`);
   return fallback;
 }
 
-function nonNegInt(env: Env, key: string, fallback: number, problems: string[]): number {
+function nonNegInt(env: Env, key: string, fallback: number, problems: Array<string>): number {
   const raw = env[key]?.trim();
   if (!raw) return fallback;
   if (!/^\d+$/.test(raw)) {
@@ -72,7 +76,7 @@ function nonNegInt(env: Env, key: string, fallback: number, problems: string[]):
   return Number(raw);
 }
 
-function positiveInt(env: Env, key: string, fallback: number, problems: string[]): number {
+function positiveInt(env: Env, key: string, fallback: number, problems: Array<string>): number {
   const n = nonNegInt(env, key, fallback, problems);
   if (n === 0) problems.push(`${key} must be at least 1`);
   return n;
@@ -80,7 +84,7 @@ function positiveInt(env: Env, key: string, fallback: number, problems: string[]
 
 /** Reads and validates env. Throws with every problem listed, not just the first. */
 export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeychain): Config {
-  const problems: string[] = [];
+  const problems: Array<string> = [];
   const port = positiveInt(env, 'PORT', 3460, problems);
   const baseUrl = (env.MCP_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
   const approvalBaseUrl = (env.MESSAGES_APPROVAL_ORIGIN?.trim() || baseUrl).replace(/\/+$/, '');
@@ -146,8 +150,8 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
 }
 
 /** Startup warnings derived from config (access=all, send=direct, allowlist empty). */
-export function configWarnings(config: Config): string[] {
-  const warnings: string[] = [];
+export function configWarnings(config: Config): Array<string> {
+  const warnings: Array<string> = [];
   if (config.access === 'all') warnings.push('MESSAGES_ACCESS=all: every chat is readable without approval.');
   if (config.send.mode === 'direct') warnings.push('MESSAGES_SEND=direct: agents can send to anyone without approval.');
   if (config.access !== 'all' && !config.allowlistText.trim()) {

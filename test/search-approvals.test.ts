@@ -11,7 +11,7 @@ const minute = 60_000;
 test('collection applies the pinned end, the live age limit and the approved row count', async () => {
   const imsg = createImsg({ spawn: fakeImsg().spawn, send: { mode: 'off' } });
   const [sample] = await imsg.searchAll('reply', 1);
-  const ago = (minutes: number) => ({ ...sample!, createdAt: new Date(NOW.getTime() - minutes * minute) });
+  const ago = (minutes: number) => ({ ...sample, createdAt: new Date(NOW.getTime() - minutes * minute) });
   const rows = [-1, 0, 200, 400, 1440 - 1, 1440 + 1].map(ago);
   const searches = new SearchApprovals(1, { searchAll: async () => rows });
   const request = searches.request(reader, 'reply', 2, NOW)!;
@@ -44,8 +44,8 @@ test('denying, revoking or missing the fifteen-minute deadline prevents executio
   }
   expect(searches.request(reader, 'reply', 1, NOW)).toBeUndefined();
   const [expired] = searches.list(NOW);
-  expect(await searches.collect(reader, expired!.id, expires)).toEqual({ kind: 'unavailable' });
-  expect(searches.approve(expired!.id, expires)).toBe(false);
+  expect(await searches.collect(reader, expired.id, expires)).toEqual({ kind: 'unavailable' });
+  expect(searches.approve(expired.id, expires)).toBe(false);
   expect(searches.list(expires)).toBeEmpty();
   expect(searches.request(reader, 'reply', 1, expires)).toBeDefined();
 });

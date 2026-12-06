@@ -3,7 +3,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { AuditLogger } from 'mcp-server-kit';
 import { ContactsUnreadable } from '../contacts.js';
-import { AttachmentOutsideRoot, AttachmentsUnreadable, type AttachmentContent } from '../attachments.js';
+import { AttachmentOutsideRoot, AttachmentsUnreadable } from '../attachments.js';
+import type { AttachmentContent } from '../attachments.js';
 import { ImsgUnavailable } from '../imsg.js';
 import type { Wake } from '../wake.js';
 
@@ -14,7 +15,7 @@ export interface AuditFields {
   filtered?: number;
   mode?: string;
   outcome?: string;
-  recipients?: string[];
+  recipients?: Array<string>;
   attachments?: number;
 }
 
@@ -22,7 +23,7 @@ export interface ToolOutput {
   data: Record<string, unknown>;
   audit?: AuditFields;
   /** Blocks placed before the JSON block (an image, audio clip or PDF). */
-  content?: AttachmentContent[];
+  content?: Array<AttachmentContent>;
   isError?: boolean;
 }
 
@@ -30,7 +31,7 @@ export interface ToolOutput {
 export class ToolFailure extends Error {}
 
 interface CallToolResult {
-  content: AttachmentContent[];
+  content: Array<AttachmentContent>;
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
@@ -62,14 +63,15 @@ export function defineTool<Args>(
   def: ToolDef,
   handler: (args: Args) => Promise<ToolOutput>,
 ): void {
+  // SAFETY: MCP SDK's registerTool is generic over Zod input schemas; each caller pairs its own schema with Args.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (server.registerTool as any)(name, def, async (args: Args): Promise<CallToolResult> => {
     const started = Date.now();
     let out: ToolOutput;
     try {
       out = await handler(args);
-    } catch (err) {
-      const text = failureText(err);
+    } catch (error) {
+      const text = failureText(error);
       deps.audit.logToolCall({ tool: name, args: {}, ok: false, duration_ms: Date.now() - started, error: text });
       return { content: [{ type: 'text', text }], isError: true };
     }

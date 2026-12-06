@@ -2,10 +2,10 @@
 // watcher, then mounts the kit app (DCR OAuth, /mcp, /health), the approval page and /health/messages.
 import express from 'express';
 import type { Express, Request, Response } from 'express';
-import { timingSafeEqual } from 'crypto';
-import { readdir } from 'fs/promises';
-import { tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { timingSafeEqual } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { createApp as createKitApp, createAuditLog, createAuth } from 'mcp-server-kit';
 import type { Auth } from 'mcp-server-kit';
 import { allowlistHash, createAccess } from './access.js';
@@ -52,8 +52,8 @@ function bearerMatches(req: Request, expected: string | undefined): boolean {
   if (!expected) return false;
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : '';
-  const a = Buffer.from(token, 'utf-8');
-  const b = Buffer.from(expected, 'utf-8');
+  const a = Buffer.from(token, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
@@ -116,7 +116,7 @@ export async function createApp(overrides: {
     const registered = new Set(auth.listDynamicClients().map(c => c.client_id));
     return registry.connections().filter(r => registered.has(r.clientId));
   }
-  function retire(id: string, next?: Reader, selected: string[] = []) {
+  function retire(id: string, next?: Reader, selected: Array<string> = []) {
     registry.retire(id, next, selected, () => {
       if (!auth.revokeDynamicClient(id).removed) throw new Error('Connection has already been disconnected.');
     });
@@ -131,7 +131,7 @@ export async function createApp(overrides: {
       ...access.grants(now()).filter(g => g.reader.clientId === id).map(g => ({id: g.id, name: g.chatName, until: g.expiresAt})),
     ],
   });
-  const resolveLabels = (labels: string[]) => contactLabels(config.addressBookDir, labels);
+  const resolveLabels = (labels: Array<string>) => contactLabels(config.addressBookDir, labels);
   const registerTools = registerMessagesTools({ resolveLabels, config, imsg, access, searches, outbox, contacts, wake, audit, now, tempRoot });
   const kitApp = createKitApp({
     name: 'apple-messages-mcp',
@@ -222,8 +222,8 @@ async function logStartup(
     const resolution = await access.refresh();
     for (const p of resolution.problems) log(`[allowlist] "${p.raw}" matches ${p.matches} chats`);
     log(`[allowlist] ${resolution.guids.size} chats allowed`);
-  } catch (err) {
-    log(`[imsg] not available at startup: ${(err as Error).message}`);
+  } catch (error) {
+    log(`[imsg] not available at startup: ${error instanceof Error ? error.message : String(error)}`);
   }
   log(`[attachments] folder ${(await folderReadable(config.attachmentsRoot)) ? 'readable' : 'NOT readable'}`);
   log(`[contacts] AddressBook ${contactsReadable ? 'readable' : 'NOT readable'}`);

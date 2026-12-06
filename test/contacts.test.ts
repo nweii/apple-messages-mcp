@@ -2,9 +2,9 @@
 // matching, merging the same person across sources, and an unreadable folder.
 import { afterAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
-import { join } from 'path';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { contactLabels, ContactsUnreadable, openContacts } from '../src/contacts.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-ab-'));
@@ -14,7 +14,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function addressBook(path: string, people: { first: string; last: string; phones: string[]; emails: string[] }[]) {
+function addressBook(path: string, people: Array<{ first: string; last: string; phones: Array<string>; emails: Array<string> }>) {
   const db = new Database(path, { create: true });
   db.run('CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZFIRSTNAME TEXT, ZLASTNAME TEXT, ZORGANIZATION TEXT, ZNICKNAME TEXT)');
   db.run('CREATE TABLE ZABCDPHONENUMBER (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZFULLNUMBER TEXT)');

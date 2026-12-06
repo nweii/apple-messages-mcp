@@ -1,8 +1,8 @@
 // ABOUTME: Send policy and the draft store. Decides send-now vs draft per MESSAGES_SEND, holds immutable
 // drafts until approved, discarded or expired, enforces the hourly cap at dispatch, and audits each send.
-import { randomBytes } from 'crypto';
-import { chmod, mkdtemp, rm, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { SendConfig } from './config.js';
 import type { Access, Standing } from './access.js';
 import { chatLabel } from './access.js';
@@ -17,7 +17,7 @@ export interface SendRequest {
   target: string;
   text: string | null;
   /** Already base64-decoded and size-checked at the tool boundary. */
-  files: OutgoingFile[];
+  files: Array<OutgoingFile>;
 }
 
 /** Immutable once created. A different message is a different draft with a different id. */
@@ -25,7 +25,7 @@ export interface Draft {
   readonly id: string;
   readonly target: SendTarget;
   readonly text: string | null;
-  readonly files: readonly OutgoingFile[];
+  readonly files: ReadonlyArray<OutgoingFile>;
   readonly createdAt: Date;
   readonly expiresAt: Date;
   readonly requestedBy: string | null;
@@ -76,12 +76,12 @@ const HOUR_MS = 60 * 60 * 1000;
 const MAX_PENDING_DRAFTS = 20;
 
 export function createHourlyCap(perHour: number): HourlyCap {
-  const log: number[] = [];
+  const log: Array<number> = [];
   return {
     take(now) {
       const t = now.getTime();
-      while (log.length && log[0]! <= t - HOUR_MS) log.shift();
-      if (log.length >= perHour) return { ok: false, retryAfter: new Date(log[0]! + HOUR_MS) };
+      while (log.length && log[0] <= t - HOUR_MS) log.shift();
+      if (log.length >= perHour) return { ok: false, retryAfter: new Date(log[0] + HOUR_MS) };
       log.push(t);
       return { ok: true };
     },
@@ -90,7 +90,7 @@ export function createHourlyCap(perHour: number): HourlyCap {
 
 export interface SendAuditEvent {
   chatGuid: string | null;
-  recipients: string[];
+  recipients: Array<string>;
   attachmentCount: number;
   mode: SendOn['mode'];
   path: 'immediate' | 'approved';
@@ -108,14 +108,14 @@ export interface Outbox {
   submit(req: SendRequest, requestedBy: string | null, now: Date): Promise<SubmitOutcome>;
 
   // Approval page only.
-  pending(now: Date): DraftView[];
+  pending(now: Date): Array<DraftView>;
   get(id: string, now: Date): DraftView | null;
   /** Checks expiry, then the hourly cap, then dispatches. Idempotent per id. */
   approve(id: string, now: Date): Promise<DraftState | { status: 'rate_limited'; retryAfter: Date } | null>;
   discard(id: string, now: Date): DraftState | null;
 }
 
-function recipientsOf(target: SendTarget): string[] {
+function recipientsOf(target: SendTarget): Array<string> {
   return target.kind === 'chat' ? [...target.chat.participants] : [target.handle];
 }
 
@@ -157,25 +157,26 @@ export function createOutbox(deps: {
   }
 
   /** Files first, text last, one imsg.send each; temp files removed afterwards. Never retries. */
-  async function dispatch(target: SendTarget, text: string | null, files: readonly OutgoingFile[]): Promise<DraftState> {
+  async function dispatch(target: SendTarget, text: string | null, files: ReadonlyArray<OutgoingFile>): Promise<DraftState> {
     let dir: string | null = null;
     let sentParts = 0;
     try {
       if (files.length) {
-        dir = await mkdtemp(join(deps.tempRoot, 'apple-messages-mcp-send-'));
-        await chmod(dir, 0o700);
-      }
-      for (const [i, file] of files.entries()) {
-        const path = join(dir!, `${i}-${safeFilename(file.filename)}`);
-        await writeFile(path, file.bytes, { mode: 0o600 });
-        await deps.imsg.send(target, { filePath: path });
-        sentParts++;
+        const tempDir = await mkdtemp(join(deps.tempRoot, 'apple-messages-mcp-send-'));
+        dir = tempDir;
+        await chmod(tempDir, 0o700);
+        for (const [i, file] of files.entries()) {
+          const path = join(tempDir, `${i}-${safeFilename(file.filename)}`);
+          await writeFile(path, file.bytes, { mode: 0o600 });
+          await deps.imsg.send(target, { filePath: path });
+          sentParts++;
+        }
       }
       if (text) await deps.imsg.send(target, { text });
       return { status: 'sent', at: new Date() };
-    } catch (err) {
-      if (err instanceof SendUncertain) return { status: 'uncertain' };
-      const detail = err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      if (error instanceof SendUncertain) return { status: 'uncertain' };
+      const detail = error instanceof Error ? error.message : String(error);
       return { status: 'failed', error: sentParts ? `${detail} (after ${sentParts} attachment(s) went out)` : detail };
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -228,7 +229,7 @@ export function createOutbox(deps: {
     },
 
     pending(now) {
-      return [...drafts.values()].filter((d) => stateOf(d, now).status === 'pending').map((d) => view(d, now));
+      return [...drafts.values()].flatMap((d) => (stateOf(d, now).status === 'pending' ? [view(d, now)] : []));
     },
 
     get(id, now) {
@@ -270,6 +271,7 @@ export function createOutbox(deps: {
 /** Basename with path separators and control characters removed, so a filename can't escape the temp dir. */
 export function safeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? '';
-  const cleaned = base.replace(/[\x00-\x1f\x7f]/g, '').replace(/^\.+/, '').slice(0, 120);
+  // oxlint-disable-next-line no-control-regex -- intentionally strips ASCII control characters from attachment filenames.
+  const cleaned = base.replaceAll(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').slice(0, 120);
   return cleaned || 'attachment';
 }

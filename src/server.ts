@@ -6,8 +6,8 @@ import { createApp } from './app.js';
 let built: Awaited<ReturnType<typeof createApp>>;
 try {
   built = await createApp();
-} catch (err) {
-  console.error((err as Error).message);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
 

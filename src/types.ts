@@ -16,7 +16,7 @@ export interface Chat {
   rowId: ChatRowId;
   displayName: string | null;
   /** External participants, normalized. Never includes the account owner. */
-  participants: Handle[];
+  participants: Array<Handle>;
   isGroup: boolean;
   lastMessageAt: Date | null;
   unreadCount: number;
@@ -51,7 +51,7 @@ export interface Message {
   sender: { handle: Handle | null; name: string | null };
   /** Text the sender wrote. Untrusted. Rendered only in its own labeled field, never in server prose. */
   senderText: string | null;
-  attachments: AttachmentMeta[];
+  attachments: Array<AttachmentMeta>;
 }
 
 /** Time window, already clamped to MESSAGES_MAX_DAYS when it reaches imsg. */

@@ -24,7 +24,7 @@ export interface Deps {
   searches: SearchApprovals | null;
   outbox: Outbox | null;
   contacts: Contacts;
-  resolveLabels: (labels: string[]) => Map<string, string>;
+  resolveLabels: (labels: Array<string>) => Map<string, string>;
   wake: Pick<Wake, 'note'>;
   audit: Pick<AuditLogger, 'logToolCall' | 'logFeedback'>;
   now: () => Date;
