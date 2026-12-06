@@ -5,7 +5,7 @@
 - **MCP and OAuth routes** (`/mcp`, `/authorize`, `/token`, `/register`, `/pair`, and `/.well-known/*`) used by your AI apps.
 - **The approval page** (`/approvals` and `/approvals/*`) used only by your own browser to approve chats, review one-time searches, manage connected apps, and review outgoing drafts.
 
-Keep the server listening on `127.0.0.1:3460` and expose only what your setup needs over HTTPS.
+Keep the server listening on `127.0.0.1:3460` and expose only what your setup needs over HTTPS. To have a coding agent walk through these steps with you, use the [agent setup prompt](agent-setup-prompt.md).
 
 ## Compare remote setups
 

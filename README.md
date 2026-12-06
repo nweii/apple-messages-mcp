@@ -15,7 +15,13 @@ Once the server is running and connected to your AI app:
 
 If you enable sending in approval mode, outgoing texts work the same way: your assistant submits a draft and hands you a link showing the exact recipients, text, and attachments, and nothing leaves your Mac until you tap **Send**.
 
-Because Apple does not offer a web API for iMessage, the server has to run on a Mac that stays signed into Messages. If you only run local command-line agents on that same Mac and do not need sign-in, per-app chat limits, or browser approvals, calling [`imsg`](https://github.com/steipete/imsg) directly takes less setup.
+Because Apple does not offer a web API for iMessage, the server has to run on a Mac that stays signed into Messages.
+
+### Why not just use `imsg`?
+
+This server uses [`imsg`](https://github.com/steipete/imsg) under the hood. If you only run local command-line agents on your Mac and are comfortable giving them access to your full Messages database, calling `imsg` directly takes less setup.
+
+`apple-messages-mcp` adds the remote access and guardrails on top of `imsg`: OAuth sign-in for cloud and mobile AI apps (such as Claude and ChatGPT), per-app and per-chat read approvals from a browser, a rolling message age limit, read-only defaults that never mark messages read, and browser draft review with an hourly send cap if you enable sending.
 
 ## Features
 
@@ -27,8 +33,6 @@ Because Apple does not offer a web API for iMessage, the server has to run on a 
 - **Manage each connected AI app separately.** Connect compatible AI apps with standard OAuth sign-in. From `/approvals/connections`, see paired apps and when they were last used, disconnect one to revoke its access, or replace a re-paired app while choosing which chat permissions to carry over.
 - **Keep message text out of instructions and logs.** The server returns incoming message text and text attachments in a separate `sender_text` field rather than mixing them into server prose. Local logs record call metadata only and exclude message contents, search queries, and attachment files.
 
-For guided setup with Claude Code or Codex, use the [agent setup prompt](docs/agent-setup-prompt.md).
-
 ## What you need
 
 To run the server on your Mac, you need:
@@ -38,15 +42,17 @@ To run the server on your Mac, you need:
 - [`imsg`](https://github.com/steipete/imsg) installed with Homebrew (tested with `0.21.1`; other versions log a startup warning).
 - An AI app that supports remote MCP servers (Streamable HTTP with OAuth login, dynamic client registration, and PKCE).
 
-### Choose your setup
+## Setup
 
-Pick the networking and hosting path that fits how you plan to use it:
+### Let an agent set it up (recommended)
 
-- **Same Mac only.** Run locally on `http://127.0.0.1:3460` using the steps below. No tunnel or extra networking tool is needed.
-- **Cloud or mobile AI apps, or phone approvals.** Follow [Connect remotely and approve from your phone](docs/remote-access.md) for four options: Tailscale Serve only (private to your own devices), Cloudflare Tunnel with Cloudflare Access, Cloudflare Tunnel with Tailscale Serve (keeping `/approvals` off the public internet), or MacRemote with Tailscale Serve.
-- **Always-on Mac or Mac mini.** Follow [Run apple-messages-mcp as a macOS background service](docs/background-service.md) to compile a signed binary, store the password in Keychain, grant Full Disk Access, and run it as a LaunchAgent.
+A full setup involves several macOS and networking pieces (`.env`, Full Disk Access, optional code signing, Keychain, a `launchd` LaunchAgent, and a tunnel or Tailscale). You do not need to configure those by hand. Open Claude Code, Codex, or another coding agent on your Mac and paste the [agent setup prompt](docs/agent-setup-prompt.md).
 
-## Run locally
+The agent asks which pieces you want, runs the local checks and config steps for you, and pauses for you to enter passwords and click macOS permission dialogs yourself.
+
+### Set it up manually
+
+Start by testing the server locally on your Mac, then layer on remote access, a background service, or both:
 
 1. Install `imsg` and the server's dependencies:
 
@@ -78,7 +84,11 @@ Pick the networking and hosting path that fits how you plan to use it:
 
    On startup, the server logs its active settings, the `imsg` version, how many chats matched `MESSAGES_ALLOWLIST`, and whether it can read your Messages database, Attachments folder, and Contacts, then listens on `127.0.0.1:3460`.
 
-## Connect an AI app
+5. Layer on what you need for day-to-day use:
+   - **Remote AI apps or phone approvals.** Follow [Connect remotely and approve from your phone](docs/remote-access.md) (covers Tailscale Serve, Cloudflare Tunnel with Cloudflare Access, Cloudflare Tunnel with Tailscale Serve, and MacRemote with Tailscale Serve).
+   - **Always-on Mac or Mac mini.** Follow [Run apple-messages-mcp as a macOS background service](docs/background-service.md) to compile a signed binary, store the password in Keychain, grant Full Disk Access, and run it at login as a LaunchAgent (works with either a local or remote setup).
+
+### Connect an AI app
 
 1. In your AI app, add a remote MCP server at `http://127.0.0.1:3460/mcp` (or your HTTPS `/mcp` URL if configured remotely).
 2. Start connecting. Your browser opens the server's sign-in page.
@@ -86,7 +96,7 @@ Pick the networking and hosting path that fits how you plan to use it:
 4. If another paired app already uses that name, choose **Keep both** for separate permissions, or **Replace connection** to disconnect the older app and choose which chat permissions carry over.
 5. Open `http://127.0.0.1:3460/approvals` (or `<MESSAGES_APPROVAL_ORIGIN>/approvals`), sign in with `APPROVAL_PASSWORD`, and choose **Add a chat** to share a conversation.
 
-## Verify the connection
+### Verify the connection
 
 Run this check from your AI app before relying on the server:
 
@@ -120,7 +130,7 @@ Which tools appear in your AI app depends on `MESSAGES_WIDE_SEARCH`, `MESSAGES_A
 | `search_messages` | Always | Searches message text across readable chats (default 50, max 100 matches). Restricted modes check the latest 1,000 messages per readable chat within `MESSAGES_MAX_DAYS`; `all` mode uses `imsg` search (up to 100 hits). `capped` flags incomplete coverage or extra matches. |
 | `search_all_chats_once` | `MESSAGES_WIDE_SEARCH=ask` | Requests or collects one owner-approved search across all chats (default 10, max 20 matches; collected once within 15 minutes). |
 | `get_attachment` | `MESSAGES_ATTACHMENTS=contents` | Fetches one attachment from `read_chat`. Returns images (HEIC or large photos converted to JPEG), video poster frames (PNG), voice memos as audio, PDFs as embedded files, and text files in `sender_text`. |
-| `search_contacts` | Always | Searches macOS Contacts read-only by name, phone number, or email (default 10, max 50). Independent of the chat allowlist. |
+| `search_contacts` | Always | Searches macOS Contacts read-only by name, phone number, or email (returns up to 10 matching contacts by default, max 50). Independent of the chat allowlist. |
 | `send_message` | `MESSAGES_SEND` is not `off` | **Write.** Sends text and up to 5 attachments (totaling at most `MESSAGES_ATTACHMENT_MAX_MB`) to an existing 1:1 or group chat, or to a new phone number or email address. Sends immediately or returns a draft approval link per `MESSAGES_SEND`. |
 | `report_feedback` | `MESSAGES_FEEDBACK=on` | **Local write.** Saves user-requested notes about tool behavior to `LOG_DIR/feedback.jsonl` on your Mac. |
 
@@ -181,6 +191,7 @@ Run the tests and typecheck without touching your real Messages database or Cont
 ```bash
 bun test
 bun run typecheck
+bun run lint
 bun run audit
 ```
 

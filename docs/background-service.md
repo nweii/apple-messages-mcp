@@ -2,6 +2,9 @@
 
 Compiling `apple-messages-mcp` into a single binary and running it as a `launchd` LaunchAgent keeps the server online automatically and lets macOS attach Full Disk Access to that one executable. The `imsg` helper process inherits that permission from the compiled binary.
 
+> [!TIP]
+> You do not need to carry out these steps by hand. Paste the [agent setup prompt](agent-setup-prompt.md) into Claude Code or Codex on your Mac so the agent can build, sign, and write the LaunchAgent plist for you, pausing only when you need to enter passwords or click macOS permission dialogs.
+
 ## 1. Build and sign the binary
 
 Compile `dist/apple-messages-mcp` from the repository root:
