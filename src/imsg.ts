@@ -235,17 +235,18 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
     },
     async history(permit, { window, limit, attachments = true }) {
       const start = permit.earliest && permit.earliest > window.start ? permit.earliest : window.start;
-      if (start >= window.end) return [];
+      const end = permit.latest && permit.latest < window.end ? permit.latest : window.end;
+      if (start >= end) return [];
       const { messages } = await request('messages.history', {
         chat_id: permit.chat.rowId,
         limit,
         start: start.toISOString(),
-        end: window.end.toISOString(),
+        end: end.toISOString(),
         attachments,
       });
       return messages
         .map((m) => parseMessage(m, permit.chat.guid))
-        .filter((m): m is Message => m !== null && m.chatGuid === permit.chat.guid && m.createdAt >= start && m.createdAt <= window.end)
+        .filter((m): m is Message => m !== null && m.chatGuid === permit.chat.guid && m.createdAt >= start && m.createdAt <= end)
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     },
     async searchAll(query, limit) {

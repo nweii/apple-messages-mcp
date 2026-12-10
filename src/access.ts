@@ -142,11 +142,18 @@ export interface ReadRequest {
 
 export type TargetResolution = { target: SendTarget; standing: Standing } | { error: string };
 
+export interface HistoryRequest {
+  id: string; clientId: string; chatName: string; guid: ChatGuid;
+  start: Date; end: Date; expires: Date; approved: boolean;
+}
+
 export interface Access {
+  historyRequests(now: Date): Array<HistoryRequest>;
+  decideHistory(id: string, now: Date, hours: 24 | 168 | null): boolean;
   /** Chats for list_chats: allowlisted + granted (every chat in `all` mode). */
   visibleChats(now: Date, reader?: Reader): Promise<Array<Chat>>;
   /** Look up a chat by guid or any allowlist entry form and decide. Creates/reuses a ReadRequest in ask mode. */
-  check(chatRef: string, now: Date, reader?: Reader | null): Promise<ReadVerdict>;
+  check(chatRef: string, now: Date, reader?: Reader | null, window?: {start: Date; end: Date}): Promise<ReadVerdict>;
   /** Drop search hits outside readable chats or before the MAX_DAYS floor. */
   filterSearch(messages: ReadonlyArray<Message>, now: Date, reader?: Reader): Promise<{ kept: Array<Message>; dropped: number }>;
   /** Search readable history without exposing whether a term occurs in other chats. */
@@ -193,7 +200,7 @@ const REFRESH_ON_MISS_MS = 30_000;
 const SEARCH_ROWS_PER_CHAT = 1000;
 
 export function createAccess(deps: {
-  config: Pick<Config, 'access' | 'allowlistText' | 'approvalHours' | 'maxDays' | 'baseUrl'>;
+  config: Pick<Config, 'access' | 'allowlistText' | 'approvalHours' | 'maxDays' | 'historyApprovalDays' | 'baseUrl'>;
   listAllChats: () => Promise<Array<Chat>>;
   saved?: SavedGrants;
   now?: () => Date;
@@ -205,6 +212,12 @@ export function createAccess(deps: {
   let allowed: ReadonlySet<ChatGuid> = new Set();
   let loaded = false;
   let lastRefreshAt = 0;
+  const history = new Map<string, HistoryRequest>();
+  function historyRequests(now: Date) {
+    for (const r of history.values()) if (r.expires <= now) history.delete(r.id);
+    return [...history.values()];
+  }
+  const recentDays = Math.min(config.historyApprovalDays ?? Infinity, config.maxDays ?? Infinity);
   const grantMap = new Map<string, Grant>();
   const requests = new Map<string, ReadRequest>();
   const approvalMs = config.approvalHours * 60 * 60 * 1000;
@@ -261,7 +274,7 @@ export function createAccess(deps: {
 
   function mint(chat: Chat, via: Permit['via'], now: Date): Permit {
     // SAFETY: access.ts is the sole Permit minter (enforced by test/structure.test.ts), called only after standing checks pass.
-    return { chat, via, earliest: earliestAllowed(config.maxDays, now) } as Permit;
+    return { chat, via, earliest: earliestAllowed(Number.isFinite(recentDays) ? recentDays : null, now) } as Permit;
   }
 
   function saveReadGrant(id: string, clientId: string, guid: ChatGuid, name: string): boolean {
@@ -309,7 +322,7 @@ export function createAccess(deps: {
 
   async function filterSearch(messages: ReadonlyArray<Message>, now: Date, reader?: Reader) {
     await ensureLoaded();
-    const floor = earliestAllowed(config.maxDays, now);
+    const floor = earliestAllowed(Number.isFinite(recentDays) ? recentDays : null, now);
     const saved = reader && deps.saved?.forClient(reader.clientId);
     const kept = messages.filter(
       (m) => standingOf(m.chatGuid, now, reader?.clientId, saved) !== 'unreadable' && (!floor || m.createdAt >= floor),
@@ -326,13 +339,44 @@ export function createAccess(deps: {
   return {
     visibleChats,
 
-    async check(chatRef, now, reader) {
+    historyRequests,
+    decideHistory(id, now, hours) {
+      const r = historyRequests(now).find(item => item.id === id);
+      if (!r) return false;
+      if (hours === null) history.delete(id);
+      else if (!r.approved) {
+        r.approved = true;
+        r.expires = new Date(now.getTime() + hours * 3_600_000);
+      }
+      return true;
+    },
+    async check(chatRef, now, reader, window) {
       const [chat] = await lookup(chatRef);
       if (!chat) return { kind: 'denied', reason: 'No chat matches that reference.' };
       const standing = standingOf(chat.guid, now, reader?.clientId);
       const decision = decideRead(config.access, standing);
       if (decision === 'allowed' && standing !== 'unreadable') {
-        return { kind: 'permit', permit: mint(chat, permitVia(standing), now) };
+        const permit = mint(chat, permitVia(standing), now);
+        const recentFloor = permit.earliest;
+        if (config.historyApprovalDays && window && recentFloor && window.start < recentFloor) {
+          const hardFloor = earliestAllowed(config.maxDays, now);
+          if (!reader?.clientId || (hardFloor && window.start < hardFloor) || window.start >= window.end)
+            {return { kind: 'denied', reason: 'Requested dates exceed the available history.' };}
+          const end = new Date(Math.min(now.getTime(), window.end.getTime()));
+          const existing = historyRequests(now).filter(r => r.clientId === reader.clientId && r.guid === chat.guid &&
+            r.start <= window.start && (r.end >= end || r.end >= recentFloor));
+          const grant = existing.find(r => r.approved);
+          if (grant) return { kind: 'permit', permit: { ...permit, earliest: window.start, latest: end } };
+          let r = existing[0];
+          if (!r) {
+            if (history.size >= 100) return {kind: 'denied', reason: 'Too many history requests.'};
+            r = {id: randomBytes(18).toString('base64url'), clientId: reader.clientId, guid: chat.guid,
+              chatName: chatLabel(chat), start: window.start, end, approved: false, expires: new Date(now.getTime()+15*60_000)};
+            history.set(r.id,r);
+          }
+          return {kind:'needs_approval', chatName:r.chatName, url:config.baseUrl+'/approvals/h/'+r.id};
+        }
+        return { kind: 'permit', permit };
       }
       if (decision === 'denied') return { kind: 'denied', reason: 'That chat is not on the allowlist.' };
       if (!reader?.clientId) return { kind: 'denied', reason: 'An identified connection is required to request access.' };
@@ -408,6 +452,7 @@ export function createAccess(deps: {
     },
 
     retireReader(old, next, selected) {
+      for (const r of history.values()) if (r.clientId === old) history.delete(r.id);
       for (const [id, grant] of grantMap) {
         if (grant.reader.clientId !== old) continue;
         if (next && selected.includes(id)) grant.reader = next;

@@ -49,7 +49,7 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
     chat_access: {
       ask: 'You can share another conversation or stop sharing one on your private Message access page.',
       allowlist: 'The person who set up Messages chooses which conversations are available in the server settings.',
-      all: 'This connection can read all chats.',
+      all: deps.config.historyApprovalDays ? `All chats are readable for the last ${deps.config.historyApprovalDays} days. Older message dates require approval.` : 'This connection can read all chats.',
     }[deps.config.access],
     sending_enabled: Boolean(deps.outbox),
   };
@@ -107,7 +107,10 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
     },
     async (args: { chat: string; start?: string; end?: string; limit?: number; unread_only?: boolean }) => {
       const now = deps.now();
-      const verdict = await deps.access.check(args.chat, now, caller);
+      const end = args.end ? new Date(args.end) : now;
+      const start = args.start ? new Date(args.start) : new Date(end.getTime() - 7 * DAY_MS);
+      if (start >= end) throw new ToolFailure('start must be before end.');
+      const verdict = await deps.access.check(args.chat, now, caller, { start, end });
       if (verdict.kind === 'denied') throw new ToolFailure(verdict.reason);
       if (verdict.kind === 'needs_approval') {
         return {
@@ -121,9 +124,6 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
           audit: { outcome: 'approval_requested' },
         };
       }
-      const end = args.end ? new Date(args.end) : now;
-      const start = args.start ? new Date(args.start) : new Date(end.getTime() - 7 * DAY_MS);
-      if (start >= end) throw new ToolFailure('start must be before end.');
       const floor = verdict.permit.earliest;
       const effectiveStart = floor && floor > start ? floor : start;
       let messages = await deps.imsg.history(verdict.permit, { window: { start, end }, limit: args.limit ?? 100 });
@@ -150,15 +150,28 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
         'In unrestricted mode imsg searches across chats with a 100-hit ceiling. capped means results or coverage reached a limit. ' +
         SENDER_TEXT_NOTE,
       inputSchema: z.object({
+        start: isoDate.optional().describe('Earliest message date. Older dates require a one-time approval.'),
+        end: isoDate.optional(),
         query: z.string().min(1).describe('Text to find (case-insensitive substring).'),
         limit: z.number().int().min(1).max(100).optional().describe('Most matches to return (default 50, max 100).'),
       }),
       annotations: READ_ONLY,
     },
-    async (args: { query: string; limit?: number }) => {
+    async (args: { query: string; limit?: number; start?: string; end?: string }) => {
+      const now = deps.now();
+      const end = args.end ? new Date(args.end) : now;
+      const days = deps.config.historyApprovalDays;
+      const start = args.start ? new Date(args.start) : days ? new Date(end.getTime()-days*DAY_MS) : undefined;
+      if (start && start >= end) throw new ToolFailure('start must be before end.');
+      if (days && start && start.getTime() < now.getTime()-days*DAY_MS) {
+        if (!deps.searches || !caller?.clientId) throw new ToolFailure('Older search requires an identified connection and search approvals.');
+        const request = deps.searches.request(caller,args.query,Math.min(args.limit ?? 10,MAX_SEARCH_RESULTS),now,{start,end});
+        if (!request) throw new ToolFailure('Requested search dates are unavailable or too many requests are pending.');
+        return approvalResult(request);
+      }
       const { messages, capped } = await deps.access.search(deps.imsg, args.query, args.limit ?? 50, deps.now(), caller);
       return {
-        data: { messages: messages.map((m) => messageOut(m, false)), capped },
+        data: { messages: messages.filter(m => (!start || m.createdAt >= start) && m.createdAt <= end).map((m) => messageOut(m, false)), capped },
         audit: { count: messages.length },
       };
     },
@@ -173,7 +186,7 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
         request_id: request.id,
         approval_required: {
           url: `${deps.config.approvalBaseUrl}/approvals/s/${request.id}`,
-          note: 'Ask the user to review this search. After approval, call this tool with just request_id.',
+          note: 'Ask the user to review this search. After approval, call search_all_chats_once with just request_id.',
         },
       },
       audit: { outcome: 'approval_requested' },

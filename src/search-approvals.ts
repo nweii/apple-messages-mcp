@@ -17,6 +17,7 @@ export interface SearchRequest {
   start: Date;
   end: Date;
   expiresAt: Date;
+  explicitWindow?: boolean;
   approved: boolean;
 }
 
@@ -29,7 +30,7 @@ export class SearchApprovals {
   private readonly requests = new Map<string, SearchRequest>();
   private readonly lookbackMs: number;
 
-  constructor(maxDays: number | null, private readonly imsg: Pick<Imsg, 'searchAll'>) {
+  constructor(private readonly maxDays: number | null, private readonly imsg: Pick<Imsg, 'searchAll'>) {
     this.lookbackMs = Math.min(maxDays ?? 30, 30) * 24 * 60 * 60 * 1000;
   }
 
@@ -46,11 +47,12 @@ export class SearchApprovals {
     this.requests.delete(id);
   }
 
-  request(reader: Reader, query: string, limit: number, now: Date): SearchRequest | undefined {
+  request(reader: Reader, query: string, limit: number, now: Date, window?: { start: Date; end: Date }): SearchRequest | undefined {
+    if (window && (window.start >= window.end || window.end > now || (this.maxDays && window.start.getTime() < now.getTime()-this.maxDays*86_400_000))) return;
     if (this.list(now).length >= MAX_REQUESTS) return;
     const request: SearchRequest = {
       id: randomBytes(18).toString('base64url'), reader, query, limit,
-      start: new Date(now.getTime() - this.lookbackMs), end: now,
+      start: window?.start ?? new Date(now.getTime() - this.lookbackMs), end: window?.end ?? now, explicitWindow: Boolean(window),
       expiresAt: new Date(now.getTime() + REQUEST_TTL_MS), approved: false,
     };
     this.requests.set(request.id, request);
@@ -75,7 +77,7 @@ export class SearchApprovals {
     // Claim before I/O so two simultaneous retries can never execute the same approved search.
     this.requests.delete(id);
     const hits = await this.imsg.searchAll(request.query, 100);
-    const floor = Math.max(request.start.getTime(), now.getTime() - this.lookbackMs);
+    const floor = Math.max(request.start.getTime(), now.getTime() - (request.explicitWindow ? (this.maxDays ?? Infinity)*86_400_000 : this.lookbackMs));
     const messages = hits.filter((m) => m.createdAt.getTime() >= floor && m.createdAt <= request.end);
     return { kind: 'results', messages: messages.slice(0, request.limit), capped: messages.length > request.limit };
   }

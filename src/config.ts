@@ -26,6 +26,7 @@ export interface Config {
   /** Browser-facing origin for the owner's approval links. Defaults to the MCP origin. */
   approvalBaseUrl: string;
   access: AccessMode;
+  historyApprovalDays?: number;
   wideSearch: 'off' | 'ask';
   feedback: 'off' | 'on';
   /** Raw allowlist text. Parsed by access.ts, which owns entry grammar. */
@@ -97,7 +98,9 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
   const access = oneOf(env, 'MESSAGES_ACCESS', ['allowlist', 'ask', 'all'] as const, 'ask', problems);
   const wideSearch = oneOf(env, 'MESSAGES_WIDE_SEARCH', ['off', 'ask'] as const, 'off', problems);
   const feedback = oneOf(env, 'MESSAGES_FEEDBACK', ['off', 'on'] as const, 'off', problems);
-  if (wideSearch === 'ask' && access !== 'ask') problems.push('MESSAGES_WIDE_SEARCH=ask requires MESSAGES_ACCESS=ask');
+  const historyApprovalDays = env.MESSAGES_HISTORY_APPROVAL_DAYS ? positiveInt(env, 'MESSAGES_HISTORY_APPROVAL_DAYS', 7, problems) : undefined;
+  if (historyApprovalDays && access !== 'all') problems.push('MESSAGES_HISTORY_APPROVAL_DAYS requires all-chat access');
+  if (wideSearch === 'ask' && access !== 'ask' && !historyApprovalDays) problems.push('MESSAGES_WIDE_SEARCH=ask requires MESSAGES_ACCESS=ask');
   const sendMode = oneOf(env, 'MESSAGES_SEND', ['off', 'approve', 'allowlist', 'direct'] as const, 'off', problems);
   const maxDays = nonNegInt(env, 'MESSAGES_MAX_DAYS', 30, problems);
   let approvalPassword = env.APPROVAL_PASSWORD ?? '';
@@ -128,7 +131,7 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
     baseUrl,
     approvalBaseUrl,
     access,
-    wideSearch,
+    wideSearch, historyApprovalDays,
     feedback,
     allowlistText: env.MESSAGES_ALLOWLIST ?? '',
     approvalHours: positiveInt(env, 'MESSAGES_APPROVAL_HOURS', 24, problems),

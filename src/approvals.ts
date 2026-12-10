@@ -65,7 +65,7 @@ export function approvalsRouter(deps: {
   outbox: Outbox | null;
   saved?: SavedGrants;
   contactLabels?: (labels: Array<string>) => Map<string, string>;
-  config: Pick<Config, 'approvalPassword' | 'approvalBaseUrl' | 'approvalHours' | 'access' | 'maxDays' | 'attachments'>;
+  config: Pick<Config, 'historyApprovalDays' | 'approvalPassword' | 'approvalBaseUrl' | 'approvalHours' | 'access' | 'maxDays' | 'attachments'>;
   connections: () => Array<Connection>;
   disconnect: (id: string) => void;
   /** Random per process: a restart signs the user out, matching in-memory grants and drafts. */
@@ -227,9 +227,10 @@ ${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', displ
         'Approvals',
         `<h1>Message access</h1><h2>Requests</h2>${requestsHtml}
 ${searches.map((s) => `<div class="record"><div><a href="/approvals/s/${s.id}"><strong>${escapeHtml(s.query)}</strong></a><div class="muted">One-time search · ${s.approved ? 'Awaiting collection' : 'Awaiting approval'}</div></div></div>`).join('')}
-${!requests.length && !searches.length ? '<p class="muted">No pending requests.</p>' : ''}
+${deps.access.historyRequests(now).map(r => `<div class="record"><a href="/approvals/h/${r.id}">${escapeHtml(r.chatName)} · ${r.approved ? 'Manage older message access' : 'Review older message access'}</a></div>`).join('')}
+${!deps.access.historyRequests(now).length && !requests.length && !searches.length ? '<p class="muted">No pending requests.</p>' : ''}
 <div class="section-head"><h2>Allowed chats</h2>${deps.saved ? '<a href="/approvals/chats">Add a chat</a>' : ''}</div>
-${deps.config.access === 'all' ? '<p>Server settings allow every connection to read every chat.</p>' : ''}
+${deps.config.access === 'all' ? (deps.config.historyApprovalDays ? `<p>All chats · Last ${deps.config.historyApprovalDays} days. Older messages require approval.</p>` : '<p>Server settings allow every connection to read every chat.</p>') : ''}
 ${grantsHtml || (deps.saved && !configured.length ? '<p class="muted">No chats allowed yet.</p>' : '')}
 ${configured.length ? `<details><summary>Allowed in server settings (${configured.length})</summary><p>These chats are shared with every connection through MESSAGES_ALLOWLIST.</p><ul>${configured.map((c) => `<li>${escapeHtml(display(chatLabel(c)))}</li>`).join('')}</ul></details>` : ''}
 ${draftsHtml}<p><a href="/approvals/connections">Manage connections</a></p>`, button(req, '/approvals/logout', 'Sign out', {}, 'quiet'),
@@ -375,6 +376,30 @@ ${grantActions(selected, c)}</div>`,
       if (!(await deps.access.allowOwnerSelection(body.guid, reader, duration))) { res.sendStatus(404); return; }
       res.redirect(303, '/approvals');
     } catch (error) { next(error); }
+  });
+
+  router.get('/h/:id', (req,res) => {
+    const r = deps.access.historyRequests(clock()).find(item => item.id === req.params.id);
+    if (!r) { res.status(404).send(page('Unavailable','<p>This history request has expired or was removed.</p>')); return; }
+    const client = deps.connections().find(c => c.clientId === r.clientId);
+    const path = '/approvals/h/'+r.id;
+    res.send(page('Older message access', `<h1>${escapeHtml(r.chatName)}</h1>
+<p>${escapeHtml(client?.clientName ?? r.clientId)} requests older messages and available attachments.</p>
+<h2>Messages sent between</h2><p>${time(r.start)} and ${time(r.end)}</p>
+${r.approved ? '<p>Permission expires '+time(r.expires)+'</p>' : `<form method="post" action="${path}">${csrfField(req)}
+<label for="hours">Permission expires after</label><select id="hours" name="hours"><option value="24">24 hours</option><option value="168">7 days</option></select>
+<button type="submit">Allow access</button></form>`}
+${button(req,path+'/deny',r.approved ? 'Revoke access' : 'Deny')}`,indexLink));
+  });
+  router.post('/h/:id', (req,res) => {
+    const hours = formBody(req).hours;
+    if (hours !== '24' && hours !== '168') { res.sendStatus(400); return; }
+    if (!deps.access.decideHistory(req.params.id,clock(),hours === '24' ? 24 : 168)) { res.sendStatus(404); return; }
+    res.redirect(303,'/approvals/h/'+req.params.id);
+  });
+  router.post('/h/:id/deny', (req,res) => {
+    deps.access.decideHistory(req.params.id,clock(),null);
+    res.redirect(303,'/approvals');
   });
 
   router.get('/s/:id', (req, res) => {

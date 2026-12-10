@@ -17,7 +17,7 @@ import { registerSendTool } from './send.js';
 
 /** Everything a tool handler may touch. Built once in app.ts. Tools never see raw config.send or env. */
 export interface Deps {
-  config: Pick<Config, 'attachments' | 'attachmentMaxBytes' | 'attachmentsRoot' | 'approvalBaseUrl' | 'access' | 'feedback'>;
+  config: Pick<Config, 'attachments' | 'attachmentMaxBytes' | 'attachmentsRoot' | 'historyApprovalDays' | 'approvalBaseUrl' | 'access' | 'feedback'>;
   /** Chat history needs a Permit. Access and the single-search approval store mediate search results. */
   imsg: Pick<Imsg, 'history' | 'searchAll'>;
   access: Access;

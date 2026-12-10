@@ -437,6 +437,32 @@ describe('approval page', () => {
     expect(attachment.content.map((block) => block.type)).toEqual(['text']);
   });
 
+  test('older messages need a date-scoped grant for the requesting connection', async () => {
+    const { base, token } = await standup({ MESSAGES_ACCESS: 'all', MESSAGES_MAX_DAYS: '0', MESSAGES_HISTORY_APPROVAL_DAYS: '7', MESSAGES_WIDE_SEARCH: 'ask' });
+    const chat = 'group: Weekend Crew';
+    expect((await callTool(base, token, 'read_chat', {chat})).structuredContent.messages).toBeDefined();
+    const ago = (days: number) => new Date(NOW.getTime() - days*86_400_000).toISOString();
+    const args = { chat, start: ago(90), end: ago(60) };
+    const read = (key: string, params = args) => callTool(base,key,'read_chat',params);
+    const url = (await read(token)).structuredContent.approval_required.url;
+    const login = await fetch(base+'/approvals/login', {method:'POST', redirect:'manual', body:new URLSearchParams({password:PASSWORD})});
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const html = await (await fetch(url,{headers:{cookie}})).text();
+    expect(html).toContain('Messages sent between');
+    expect(html).toContain('Permission expires after');
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1];
+    const post = (path: string, hours: string) => fetch(path,{method:'POST', redirect:'manual',headers:{cookie},body:new URLSearchParams({csrf,hours})});
+    expect((await post(url,'999')).status).toBe(400);
+    expect((await post(url,'168')).status).toBe(303);
+    expect((await read(token)).structuredContent.messages).toBeDefined();
+    expect((await read(await signIn(base))).structuredContent.approval_required).toBeDefined();
+    expect((await read(token,{...args,end:ago(59)})).structuredContent.approval_required).toBeDefined();
+    expect((await post(url+'/deny','')).status).toBe(303);
+    expect((await read(token)).structuredContent.approval_required).toBeDefined();
+    const search = await callTool(base,token,'search_messages',{query:'reply',start:args.start,end:args.end});
+    expect(search.structuredContent.approval_required.url).toContain('/approvals/s/');
+  });
+
   test('the owner can approve one fixed cross-chat search with no grant to the matching conversation', async () => {
     const { base, token, fake } = await standup({ MESSAGES_WIDE_SEARCH: 'ask', MESSAGES_ALLOWLIST: '' });
     const search = 'search_all_chats_once';

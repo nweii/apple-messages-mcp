@@ -71,6 +71,7 @@ export interface Permit {
   readonly [permitBrand]: true;
   readonly chat: Chat;
   readonly via: 'allowlist' | 'grant' | 'all';
+  readonly latest?: Date;
   readonly earliest: Date | null;
 }
 

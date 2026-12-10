@@ -76,3 +76,7 @@ macOS 27.3 guides users to grant Full Disk Access per folder and offers "ask eve
 ## Paired connections
 
 The owner's page lists paired OAuth clients and last use. One client is preselected when adding a chat. Multiple clients are distinguished by their verified registration IDs. A same-name pairing offers replacement or independent access after OAuth password validation. Only explicitly selected grants move, preserving temporary expiry. The kit revokes the old registration and its bearer tokens. Pending chat and search requests expire on disconnect.
+
+### Older message access
+
+With all-chat access, `MESSAGES_HISTORY_APPROVAL_DAYS` sets the rolling history available without approval. `MESSAGES_MAX_DAYS` remains the absolute limit (zero permits any date with approval). A dated read outside the rolling window returns a private approval link. The owner sees the message dates and grants the requesting connection access to that chat and date range for 24 hours or 7 days. The grant covers attachments from those messages, can be revoked, and expires on restart. With wide-search approvals enabled, a dated search outside the rolling window requires a separate, single-use approval for the query, dates and result limit.

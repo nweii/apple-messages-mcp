@@ -36,7 +36,7 @@ export function registerAttachmentTool(server: McpServer, deps: Deps, caller: Ca
       const ref = parseAttachmentRef(args.attachment_id);
       if (!ref) throw new ToolFailure('Unknown attachment_id.');
       const now = deps.now();
-      const verdict = await deps.access.check(ref.chatGuid, now, caller);
+      const verdict = await deps.access.check(ref.chatGuid, now, caller, { start: new Date(ref.createdAtMs), end: new Date(ref.createdAtMs + 1) });
       if (verdict.kind === 'denied') throw new ToolFailure(verdict.reason);
       if (verdict.kind === 'needs_approval') {
         return { data: { approval_required: { url: verdict.url, chat_name: verdict.chatName } }, audit: { outcome: 'approval_requested' } };
