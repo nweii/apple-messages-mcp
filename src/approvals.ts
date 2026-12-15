@@ -5,7 +5,6 @@ import type { Request, Response, NextFunction } from 'express';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chatLabel } from './access.js';
 import type { Access, Reader } from './access.js';
-import type { UpgradeNotice } from './upgrades.js';
 import type { Config } from './config.js';
 import type { Connection, SavedGrants } from './saved-grants.js';
 import type { Chat } from './types.js';
@@ -61,7 +60,6 @@ function stateLabel(s: DraftState): string {
 }
 
 export function approvalsRouter(deps: {
-  upgradeNotice: () => UpgradeNotice | undefined;
   access: Access;
   searches: SearchApprovals | null;
   /** null when MESSAGES_SEND=off: draft routes answer 404. */
@@ -198,7 +196,6 @@ ${error ? `<p id="login-error" class="error" role="alert">${escapeHtml(error)}</
   router.get('/', async (req, res) => {
     // Keep revocation available even when imsg is offline.
     await deps.access.refresh().catch(() => undefined);
-    const upgrade = deps.upgradeNotice();
     const labels = deps.access.ownerLabels();
     const now = clock();
     const requests = deps.access.pendingRequests(now);
@@ -239,9 +236,7 @@ ${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', displ
     res.send(
       page(
         'Approvals',
-        `<h1>Message access</h1>
-${upgrade ? `<section><h2>New imsg methods to review</h2><p>Installed imsg ${escapeHtml(upgrade.installed_version)} includes methods this server does not expose.</p><code>${escapeHtml(upgrade.unreviewed_methods.join(', '))}</code></section>` : ''}
-<h2>Requests</h2>${requestsHtml}
+        `<h1>Message access</h1><h2>Requests</h2>${requestsHtml}
 ${searches.map((s) => `<div class="record"><div><a href="/approvals/s/${s.id}"><strong>${escapeHtml(s.query)}</strong></a><div class="muted">One-time search · ${s.approved ? 'Awaiting collection' : 'Awaiting approval'}</div></div></div>`).join('')}
 ${deps.access.historyRequests(now).map(r => `<div class="record"><a href="/approvals/h/${r.id}">${escapeHtml(r.chatName)} · ${r.approved ? 'Manage older message access' : 'Review older message access'}</a></div>`).join('')}
 ${!deps.access.historyRequests(now).length && !requests.length && !searches.length ? '<p class="muted">No pending requests.</p>' : ''}

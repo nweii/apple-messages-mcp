@@ -56,7 +56,7 @@ export interface FakeImsg {
   release(): void;
 }
 
-export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachmentDir?: string; cloud?: boolean; catalog?: Array<string> } = {}): FakeImsg {
+export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachmentDir?: string; cloud?: boolean } = {}): FakeImsg {
   const held: Array<() => void> = [];
   const fake: FakeImsg = {
     chats: structuredClone(CHATS),
@@ -112,7 +112,7 @@ export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachment
   function result(method: string, params: Record<string, unknown>): unknown {
     switch (method) {
       case 'status':
-        return { supported_methods: opts.catalog, methods: fake.methods, version: opts.version ?? '0.22.0', database: { ready: opts.dbReady ?? true } };
+        return { methods: fake.methods, version: opts.version ?? '0.22.0', database: { ready: opts.dbReady ?? true } };
       case 'chats.list':
         return { chats: fake.chats };
       case 'icloud.status':

@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-15
+
+### Removed
+
+- The server no longer watches the imsg executable for upgrades or flags unsupported RPC methods on the approval page. `get_access_info` still reports the running imsg version and available features. Clients can drop the optional `imsg_upgrade` field.
+
 ## 0.1.0 - 2026-12-15
 
 The first tagged release of Apple Messages MCP lets you share individual Messages conversations with an AI app from a Mac you control. Sending is off by default.

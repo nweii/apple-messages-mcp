@@ -142,12 +142,6 @@ History includes reply and thread IDs, reactions, edit and unsend times, and gro
 
 Pass `include_edit_history: true` to `read_chat` for previous versions by part and the indices of withdrawn parts. Each version has a `sender_text` field. Withdrawn text stays hidden.
 
-### Checking for new imsg methods
-
-The server checks the installed RPC catalog at startup and when the configured executable changes. For Homebrew, point `IMSG_BIN` at the stable `bin/imsg` link. The server watches its parent directory for replacements and skips repeated events for the same target. It does not poll or restart the active child.
-
-New RPC names appear on the private `/approvals` page and in `get_access_info.imsg_upgrade`. The installed version can differ from the running version until the child restarts. Reviewing a name does not enable it. The check covers method names only. CLI flags, changed parameters and new response fields need a separate review.
-
 ### Advanced iMessage delivery
 
 For existing chats, `send_message` accepts an optional `delivery` object. These options require the imsg bridge. Ordinary sending and listing scheduled texts work without it. The same approval rules and hourly cap apply.

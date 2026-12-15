@@ -15,9 +15,8 @@ import { approvalsRouter } from './approvals.js';
 import { configWarnings, IMSG_PINNED_VERSION, loadConfig } from './config.js';
 import type { Config } from './config.js';
 import { contactLabels, openContacts } from './contacts.js';
-import { monitorUpgrades } from './upgrades.js';
 import { createImsg, scheduleWith, spawnImsg } from './imsg.js';
-import type { Imsg, ImsgStatus, Spawn } from './imsg.js';
+import type { Imsg, Spawn } from './imsg.js';
 import { createOutbox } from './outbox.js';
 import { SearchApprovals } from './search-approvals.js';
 import { SavedGrants } from './saved-grants.js';
@@ -137,8 +136,7 @@ export async function createApp(overrides: {
     ],
   });
   const resolveLabels = (labels: Array<string>) => contactLabels(config.addressBookDir, labels);
-  const upgrades = monitorUpgrades(overrides.spawn || config.testMode ? undefined : config.imsgBin);
-  const registerTools = registerMessagesTools({ upgradeNotice: upgrades.notice, resolveLabels, config, imsg, access, searches, outbox, contacts, wake, audit, now, tempRoot });
+  const registerTools = registerMessagesTools({ resolveLabels, config, imsg, access, searches, outbox, contacts, wake, audit, now, tempRoot });
   const kitApp = createKitApp({
     name: 'apple-messages-mcp',
     version: pkg.version,
@@ -169,7 +167,6 @@ export async function createApp(overrides: {
 
   app.use('/approvals', approvalsRouter({
     access, searches, outbox, saved, config, now,
-    upgradeNotice: upgrades.notice,
     contactLabels: resolveLabels,
     connections, disconnect: id => retire(id),
   }));
@@ -195,7 +192,7 @@ export async function createApp(overrides: {
     });
   });
 
-  upgrades.start(await logStartup(config, imsg, access, contacts.readable()));
+  await logStartup(config, imsg, access, contacts.readable());
 
   return {
     app,
@@ -204,7 +201,6 @@ export async function createApp(overrides: {
     wake,
     config,
     shutdown: () => {
-      upgrades.stop();
       wake.stop();
       imsg.close();
       registry.close();
@@ -218,13 +214,12 @@ async function logStartup(
   imsg: Imsg,
   access: ReturnType<typeof createAccess>,
   contactsReadable: boolean,
-): Promise<ImsgStatus | undefined> {
-  let status: ImsgStatus | undefined;
+): Promise<void> {
   const log = config.testMode ? () => {} : (line: string) => console.log(line);
   for (const w of configWarnings(config)) log(`[config] warning: ${w}`);
   log(`[config] access=${config.access} wide_search=${config.wideSearch} feedback=${config.feedback} send=${config.send.mode} attachments=${config.attachments} allowlist sha256=${allowlistHash(config.allowlistText)}`);
   try {
-    status = await imsg.status();
+    const status = await imsg.status();
     if (status.version !== IMSG_PINNED_VERSION) log(`[imsg] warning: running ${status.version}, tested with ${IMSG_PINNED_VERSION}`);
     else log(`[imsg] version ${status.version}`);
     log(`[imsg] Messages database ${status.databaseReady ? 'readable' : 'NOT readable: grant Full Disk Access for ~/Library/Messages'}`);
@@ -236,5 +231,4 @@ async function logStartup(
   }
   log(`[attachments] folder ${(await folderReadable(config.attachmentsRoot)) ? 'readable' : 'NOT readable'}`);
   log(`[contacts] AddressBook ${contactsReadable ? 'readable' : 'NOT readable'}`);
-  return status;
 }

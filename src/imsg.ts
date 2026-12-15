@@ -52,7 +52,6 @@ type Method = keyof Wire;
 
 interface WireStatus {
   methods?: Array<string>;
-  supported_methods?: unknown;
   version?: string;
   database?: { ready?: boolean; error?: string };
 }
@@ -103,11 +102,9 @@ interface WireMessage {
 const READ_METHODS = ['status', 'icloud.status', 'chats.list', 'messages.history', 'messages.search', 'messages.scheduled'] as const satisfies ReadonlyArray<Method>;
 const SEND_METHODS = ['send', 'send.rich', 'send.multipart', 'send.balloon'] as const satisfies ReadonlyArray<Method>;
 
-export const implementedMethods: ReadonlySet<string> = new Set([...READ_METHODS, 'icloud.sync', ...SEND_METHODS]);
-
 /** Single source: the allowlist is derived from SendConfig, never configured separately. */
 export function allowedMethods(send: SendConfig): ReadonlySet<string> {
-  return send.mode === 'off' ? new Set([...READ_METHODS, 'icloud.sync']) : new Set(implementedMethods);
+  return new Set<string>([...READ_METHODS, 'icloud.sync', ...(send.mode === 'off' ? [] : SEND_METHODS)]);
 }
 
 // ---- Errors (public: callers branch on these) ---------------------------------------------------
@@ -148,7 +145,6 @@ export interface ImsgStatus {
   version: string;
   databaseReady: boolean;
   methods: ReadonlySet<string>;
-  supportedMethods?: unknown;
 }
 
 export interface Imsg {
@@ -283,7 +279,7 @@ export function createImsg(opts: { spawn: Spawn; schedule?: Schedule; send: Send
   async function status() {
     const s = await request('status', {});
     usable = new Set((s.methods ?? []).filter(method => allowed.has(method)));
-    return { version: s.version ?? 'unknown', databaseReady: s.database?.ready === true, methods: usable, supportedMethods: s.supported_methods };
+    return { version: s.version ?? 'unknown', databaseReady: s.database?.ready === true, methods: usable };
   }
   const canSync = () => usable.has('icloud.status') && usable.has('icloud.sync');
   async function cloudStatus() {
