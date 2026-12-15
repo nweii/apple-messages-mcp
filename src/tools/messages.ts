@@ -102,6 +102,7 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
     description: 'Answer questions like “Why can you only see one conversation?”, “How do I share another chat?” or “Can you send texts?” Returns current imsg capabilities, iCloud sync status when available, the reading policy, sending availability and private settings link. Use list_chats for the names of readable chats.',
     inputSchema: z.object({}),
     outputSchema: z.object({
+      imsg_upgrade: z.object({ installed_version: z.string(), unreviewed_methods: z.array(z.string()) }).optional(),
       imsg_version: z.string().optional(), sync_unavailable_reason: z.string().optional(),
       capabilities: z.record(z.string(), z.boolean()).optional(),
       icloud: z.object({ syncing: z.boolean(), last_sync_at: z.string().nullable() }).nullish(),
@@ -109,7 +110,7 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
       chat_access: z.string(), sending_enabled: z.boolean(), notice: z.string().optional(),
     }),
     annotations: READ_ONLY,
-  }, async () => ({ data: await discover() }));
+  }, async () => ({ data: { ...await discover(), imsg_upgrade: deps.upgradeNotice() } }));
 
   const withAttachments = deps.config.attachments !== 'none';
 

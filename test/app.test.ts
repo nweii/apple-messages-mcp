@@ -39,7 +39,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function standup(env: Record<string, string> = {}, cloud = false) {
+async function standup(env: Record<string, string> = {}, cloud = false, catalog?: Array<string>) {
   const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-app-'));
   dirs.push(dir);
   const attachments = join(dir, 'Attachments');
@@ -58,7 +58,7 @@ async function standup(env: Record<string, string> = {}, cloud = false) {
     MESSAGES_ADDRESSBOOK_DIR: join(dir, 'AddressBook'),
     ...env,
   });
-  const fake = fakeImsg({ attachmentDir: attachments, cloud });
+  const fake = fakeImsg({ attachmentDir: attachments, cloud, catalog });
   const built = await createApp({ config, spawn: fake.spawn, now: () => NOW, healthToken: () => HEALTH });
   const server = await new Promise<Server>((resolve) => {
     const s = built.app.listen(port, '127.0.0.1', () => resolve(s));
@@ -243,6 +243,15 @@ describe('approval page', () => {
     });
     return { get, post, html };
   }
+
+  test('startup reports new method names to the owner and clients without registering them', async () => {
+    const { base, token, fake } = await standup({}, false, ['status', 'send.rich', 'read', 'fixture.new']);
+    const info = (await callTool(base, token, 'get_access_info', {})).structuredContent;
+    expect(info.imsg_upgrade).toEqual({ installed_version: '0.22.0', unreviewed_methods: ['fixture.new'] });
+    expect((await ownerPage(base)).html).toContain('fixture.new');
+    expect(await toolNames(base, token)).not.toContain('fixture.new');
+    expect(fake.writes.some(w => w.method === 'fixture.new')).toBe(false);
+  });
 
   test('grant labels refresh by GUID after a rename and name removal', async () => {
     const { base, token, fake } = await standup({ MESSAGES_ALLOWLIST: '' });
