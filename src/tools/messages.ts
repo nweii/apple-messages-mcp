@@ -85,6 +85,21 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
     },
   );
 
+  defineTool(server, deps, 'list_scheduled', {
+    title: 'List scheduled texts for a chat',
+    description: 'Read future Send Later messages in one permitted chat. Scans the first 1000 scheduled rows across chats. Requires imsg 0.13. ' + SENDER_TEXT_NOTE,
+    inputSchema: z.object({chat: z.string().min(1)}),
+    annotations: READ_ONLY,
+  }, async (args: {chat: string}) => {
+    const verdict = await deps.access.check(args.chat, deps.now(), caller);
+    if (verdict.kind === 'denied') throw new ToolFailure(verdict.reason);
+    if (verdict.kind === 'needs_approval') {
+      return {data: {approval_required: {url: verdict.url, chat_name: verdict.chatName}}, audit: {outcome: 'approval_requested'}};
+    }
+    const data = await deps.imsg.scheduled(verdict.permit);
+    return {data, audit: {chat_guid: verdict.permit.chat.guid, count: data.messages.length}};
+  });
+
   defineTool(
     server,
     deps,

@@ -104,7 +104,7 @@ export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachment
   function result(method: string, params: Record<string, unknown>): unknown {
     switch (method) {
       case 'status':
-        return { version: opts.version ?? '0.21.1', database: { ready: opts.dbReady ?? true } };
+        return { version: opts.version ?? '0.22.0', database: { ready: opts.dbReady ?? true } };
       case 'chats.list':
         return { chats: CHATS };
       case 'messages.history': {
@@ -121,6 +121,11 @@ export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachment
         const all = CHATS.flatMap((c) => messagesFor(c.id)).filter((m) => String(m.text).toLowerCase().includes(q));
         return { messages: all.slice(0, params.limit as number).map((m) => ({ ...m, attachments: [] })) };
       }
+      case 'messages.scheduled':
+        return {messages: CHATS.map(c => ({chat_guid: c.guid, scheduled_at: daysAgo(-1), text: 'future ' + c.id}))};
+      case 'send.rich':
+      case 'send.multipart':
+      case 'send.balloon':
       case 'send':
         return { ok: true, id: 9999, guid: 'SENT-GUID' };
       default:

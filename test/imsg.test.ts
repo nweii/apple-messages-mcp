@@ -1,7 +1,10 @@
 // ABOUTME: imsg client behavior through the fake spawn seam: the rpc method allowlist (a disallowed send never
 // reaches stdin), out-of-order responses, error-code mapping, respawn after exit, and wire parsing.
 import { describe, expect, test } from 'bun:test';
-import { allowedMethods, createImsg, ImsgError, ImsgUnavailable, MethodNotAllowed, SendUncertain } from '../src/imsg.ts';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { scheduleWith, allowedMethods, createImsg, ImsgError, ImsgUnavailable, MethodNotAllowed, SendUncertain } from '../src/imsg.ts';
 import { createAccess } from '../src/access.ts';
 import type { Chat, Handle, SendTarget } from '../src/types.ts';
 import { fakeImsg, NOW } from './fake-imsg.ts';
@@ -23,7 +26,7 @@ describe('rpc method allowlist', () => {
       for (const m of ['read', 'tapback', 'typing', 'chats.create', 'message.edit', 'poll.send', 'send.attachment']) {
         expect(set.has(m)).toBe(false);
       }
-      expect(set.has('send')).toBe(mode !== 'off');
+      for (const method of ['send', 'send.rich', 'send.multipart', 'send.balloon']) expect(set.has(method)).toBe(mode !== 'off');
     }
   });
 
@@ -44,7 +47,7 @@ describe('transport', () => {
     const b = imsg.listAllChats();
     await Promise.resolve();
     fake.release(); // answers chats.list first, then status
-    expect((await a).version).toBe('0.21.1');
+    expect((await a).version).toBe('0.22.0');
     expect((await b).length).toBe(5);
   });
 
@@ -105,4 +108,26 @@ describe('parsing and permits', () => {
     expect(chats.find((c) => c.rowId === 3)!.displayName).toBe('Weekend Crew');
     expect(chats.find((c) => c.rowId === 1)!.displayName).toBe('Alex Sample');
   });
+});
+
+test('Send Later probes support and requires confirmation of the exact scheduled time', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-schedule-'));
+  try {
+    const bin = join(dir, 'fake-imsg');
+    const run = scheduleWith(bin);
+    const delivery = {kind:'scheduled', send_at:'2030-01-01T00:00:00Z'} as const;
+    const fake = (help: string, time: number) => writeFileSync(bin, `#!/bin/sh
+if [ "$2" = "--help" ]; then printf '%s' '${help}'; exit 0; fi
+[ "$1" = send-rich ] && [ "$5" = --send-at ] && [ "$6" = ${delivery.send_at} ] && [ "$8" = "hello world" ] || exit 1
+echo '{"sendAt":${time}}'
+`, {mode:0o700});
+    fake('old help', 1_893_456_000);
+    await expect(run('chat', 'hello world', delivery)).rejects.toThrow('requires imsg');
+    fake('--send-at', 0);
+    await expect(run('chat', 'hello world', delivery)).rejects.toBeInstanceOf(SendUncertain);
+    fake('--send-at', 1_893_456_000);
+    await expect(run('chat', 'hello world', delivery)).resolves.toBeUndefined();
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
 });

@@ -135,12 +135,12 @@ async function toolNames(base: string, token: string): Promise<Array<string>> {
 describe('tool list', () => {
   test('with sending and feedback off there is no send_message or report_feedback', async () => {
     const { base, token } = await standup();
-    expect(await toolNames(base, token)).toEqual(['get_access_info', 'list_chats', 'read_chat', 'search_messages', 'get_attachment', 'search_contacts']);
+    expect(await toolNames(base, token)).toEqual(['get_access_info', 'list_chats', 'list_scheduled', 'read_chat', 'search_messages', 'get_attachment', 'search_contacts']);
   });
 
   test('with sending on, send_message appears; with attachments=none, get_attachment does not', async () => {
     const { base, token } = await standup({ MESSAGES_SEND: 'approve', MESSAGES_ATTACHMENTS: 'none' });
-    expect(await toolNames(base, token)).toEqual(['get_access_info', 'list_chats', 'read_chat', 'search_messages', 'search_contacts', 'send_message']);
+    expect(await toolNames(base, token)).toEqual(['get_access_info', 'list_chats', 'list_scheduled', 'read_chat', 'search_messages', 'search_contacts', 'send_message']);
   });
 
   test('access settings and empty chat lists link directly to the owner page', async () => {
@@ -157,7 +157,7 @@ describe('tool list', () => {
     const list = await rpc(base, token, 'tools/list', {}, true);
     const tools = list.result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean } }>;
     expect(tools.map((tool) => tool.name)).toEqual(await toolNames(base, token));
-    expect(tools).toHaveLength(8);
+    expect(tools).toHaveLength(9);
     expect(tools.every((tool) => tool.annotations.readOnlyHint === (tool.name !== 'report_feedback'))).toBe(true);
   });
 });
@@ -243,6 +243,20 @@ describe('approval page', () => {
     });
     return { get, post, html };
   }
+
+  test('a scheduled draft shows its time and formatted text before approval', async () => {
+    const {base, token, fake} = await standup({MESSAGES_SEND:'approve'});
+    const send_at = new Date(NOW.getTime() + 3_600_000).toISOString();
+    const result = await callTool(base, token, 'send_message', {
+      to: 'group: Weekend Crew', text: '<hello>', delivery: {kind: 'scheduled', send_at,
+        text_formatting: [{start:1, length:5, styles:['shake']}]},
+    });
+    const owner = await ownerPage(base, new URL(result.structuredContent.approval_url).pathname);
+    expect(owner.html).toContain('Schedule for ' + send_at);
+    expect(owner.html).toContain('&lt;hello&gt;');
+    expect(owner.html).toContain('shake');
+    expect(fake.writes.some(w => w.method.startsWith('send'))).toBe(false);
+  });
 
   test('replacement revokes the old bearer and moves only checked grants; disconnect removes the successor', async () => {
     const { base, token } = await standup({ MESSAGES_ALLOWLIST: '' });
@@ -558,6 +572,38 @@ describe('health', () => {
     const { base } = await standup();
     expect((await fetch(`${base}/health/messages`)).status).toBe(401);
     const res = await fetch(`${base}/health/messages`, { headers: { Authorization: `Bearer ${HEALTH}` } });
-    expect(await res.json()).toEqual({ imsg_version: '0.21.1', messages_db: true, attachments: true, contacts: false, last_sleep: null });
+    expect(await res.json()).toEqual({ imsg_version: '0.22.0', messages_db: true, attachments: true, contacts: false, last_sleep: null });
+  });
+});
+
+describe('imsg 0.22', () => {
+  const to = 'group: Weekend Crew';
+  test('scheduled reads filter the global queue and check the caller first', async () => {
+    const {base, token, fake} = await standup({MESSAGES_ACCESS: 'ask'});
+    const denied = await callTool(base, token, 'list_scheduled', {chat: 'iMessage;+;chat200'});
+    expect(denied.structuredContent.approval_required.url).toBeTruthy();
+    expect(fake.writes.some(w => w.method === 'messages.scheduled')).toBe(false);
+    const res = await callTool(base, token, 'list_scheduled', {chat: to});
+    expect(res.structuredContent.messages).toEqual([{scheduled_at: new Date(NOW.getTime()+86_400_000).toISOString(), sender_text: 'future 3'}]);
+  });
+
+  test('advanced sends stay grouped and invalid options never degrade to plain sends', async () => {
+    const {base, token, fake} = await standup({MESSAGES_SEND: 'direct'});
+    const send = (args: Record<string, unknown>) => callTool(base, token, 'send_message', {to, ...args});
+    const text_formatting = [{start:0, length:2, styles:['bold', 'bloom']}];
+    expect((await send({text:'ok', delivery:{kind:'rich', text_formatting}})).structuredContent.status).toBe('sent');
+    expect((await send({delivery:{kind:'multipart', parts:[{text:'ok'}, {attachment:0}, {text:'end'}]},
+      attachments:[{filename:'file.txt', data_base64:'YQ=='}]})).structuredContent.status).toBe('sent');
+    const balloon = {kind:'balloon', balloon_id:'com.apple.messages.MSMessageExtensionBalloonPlugin:EXAMPLE:org.example.app',
+      url:'https://example.org', app_name:'Example', summary:'Summary'};
+    expect((await send({delivery:balloon})).structuredContent.status).toBe('sent');
+    expect((await send({text:'x', delivery:{kind:'rich', text_formatting}})).isError).toBe(true);
+    expect((await send({text:'x', delivery:{kind:'scheduled', send_at:NOW.toISOString()}})).isError).toBe(true);
+    expect((await send({delivery:{kind:'multipart', parts:[{attachment:0}]}})).isError).toBe(true);
+    const writes = fake.writes.filter(w => w.method.startsWith('send'));
+    expect(writes.map(w => w.method)).toEqual(['send.rich','send.multipart','send.balloon']);
+    expect(writes[0].params).toMatchObject({text_formatting, chat_guid:'iMessage;+;chat100'});
+    expect(writes[1].params.parts).toEqual([{text:'ok'},{file:expect.stringContaining('file.txt')},{text:'end'}]);
+    expect(writes[2].params.balloon_id).toBe(balloon.balloon_id);
   });
 });

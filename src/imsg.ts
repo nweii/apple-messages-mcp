@@ -1,5 +1,7 @@
 // ABOUTME: The only code that talks to `imsg rpc`. Owns one long-lived child (respawned lazily after exit),
 // enforces the rpc method allowlist before any byte reaches stdin, and parses wire JSON into domain types.
+import { z } from 'zod';
+import type { Delivery } from './delivery.js';
 import type { SendConfig } from './config.js';
 import { encodeAttachmentRef } from './attachment-ref.js';
 import { handleFromWire } from './handles.js';
@@ -22,7 +24,12 @@ import type {
  * so calling them does not compile. `send` is in the type but only in the runtime allowlist when sending is
  * on; the runtime check is what the tests exercise.
  */
+type SendResult = { ok: boolean; guid?: string };
 interface Wire {
+  'messages.scheduled': { params: {limit: number}; result: {messages: Array<{chat_guid: string; scheduled_at: string; text: string}>} };
+  'send.rich': { params: { chat_guid: string; text: string; text_formatting: unknown }; result: SendResult };
+  'send.multipart': { params: { chat_guid: string; parts: Array<{text: string} | {file: string}> }; result: SendResult };
+  'send.balloon': { params: { chat_guid: string; balloon_id: string; url: string; app_name: string; summary: string }; result: SendResult };
   status: { params: Record<string, never>; result: WireStatus };
   'chats.list': { params: { limit?: number }; result: { chats: Array<WireChat> } };
   'messages.history': {
@@ -75,8 +82,8 @@ interface WireMessage {
   attachments?: Array<WireAttachment>;
 }
 
-const READ_METHODS = ['status', 'chats.list', 'messages.history', 'messages.search'] as const satisfies ReadonlyArray<Method>;
-const SEND_METHODS = ['send'] as const satisfies ReadonlyArray<Method>;
+const READ_METHODS = ['status', 'chats.list', 'messages.history', 'messages.search', 'messages.scheduled'] as const satisfies ReadonlyArray<Method>;
+const SEND_METHODS = ['send', 'send.rich', 'send.multipart', 'send.balloon'] as const satisfies ReadonlyArray<Method>;
 
 /** Single source: the allowlist is derived from SendConfig, never configured separately. */
 export function allowedMethods(send: SendConfig): ReadonlySet<string> {
@@ -131,7 +138,8 @@ export interface Imsg {
   /** Cross-chat search (imsg caps at 100). Only unrestricted access and an approved one-time search use it. */
   searchAll(query: string, limit: number): Promise<Array<Message>>;
   /** Throws MethodNotAllowed (before writing) when sending is off. Never retried. */
-  send(target: SendTarget, body: { text?: string; filePath?: string }): Promise<{ guid: string | null }>;
+  scheduled(permit: Permit): Promise<{messages: Array<{scheduled_at: string; sender_text: string}>; possibly_truncated: boolean}>;
+  send(target: SendTarget, body: { text?: string; filePath?: string; delivery?: Delivery; paths?: Array<string> }): Promise<{ guid: string | null }>;
   /** Kill the child; the next call spawns a fresh one (after wake, or after -32004 poisons the mutation lane). */
   restart(): void;
   close(): void;
@@ -146,7 +154,29 @@ interface Pending {
 
 const MAX_CHATS = 10_000;
 
-export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: number; sendTimeoutMs?: number }): Imsg {
+type Schedule = (chat: string, text: string, delivery: Extract<Delivery, {kind: 'scheduled'}>) => Promise<void>;
+
+// Send Later is CLI-only in 0.22. Never send using a binary that could ignore --send-at.
+export function scheduleWith(bin: string): Schedule {
+  return async (chat, text, delivery) => {
+    const help = Bun.spawn([bin, 'send-rich', '--help'], {stdout:'pipe', stderr:'ignore', timeout: 5000});
+    const usage = await new Response(help.stdout).text();
+    if (await help.exited !== 0 || !usage.includes('--send-at')) throw new Error('Send Later requires imsg 0.22 or newer.');
+    const args = [bin, 'send-rich', '--json', '--chat', chat, '--send-at', delivery.send_at, '--text', text];
+    if (delivery.text_formatting) args.push('--format', JSON.stringify(delivery.text_formatting));
+    const child = Bun.spawn(args, {stdout:'pipe', stderr:'ignore', timeout: 120_000});
+    try {
+      const output: unknown = await new Response(child.stdout).json();
+      const result = z.object({sendAt: z.number()}).parse(output);
+      if (await child.exited === 0 && Math.abs(result.sendAt * 1000 - Date.parse(delivery.send_at)) < 1) return;
+    } catch {
+      // No confirmed schedule. The bridge may already have accepted the request.
+    }
+    throw new SendUncertain('Check Send Later in Messages before trying again.');
+  };
+}
+
+export function createImsg(opts: { spawn: Spawn; schedule?: Schedule; send: SendConfig; timeoutMs?: number; sendTimeoutMs?: number }): Imsg {
   const allowed = allowedMethods(opts.send);
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const sendTimeoutMs = opts.sendTimeoutMs ?? 120_000;
@@ -158,7 +188,7 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
     for (const [id, p] of pending) {
       clearTimeout(p.timer);
       pending.delete(id);
-      p.reject(p.method === 'send' ? new SendUncertain(`imsg exited during send (${reason})`) : new Error(`imsg ${reason}`));
+      p.reject(p.method.startsWith('send') ? new SendUncertain(`imsg exited during send (${reason})`) : new Error(`imsg ${reason}`));
     }
   }
 
@@ -206,10 +236,10 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
     const c = ensureChild();
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      const limit = method === 'send' ? sendTimeoutMs : timeoutMs;
+      const limit = method.startsWith('send') ? sendTimeoutMs : timeoutMs;
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(method === 'send' ? new SendUncertain('imsg did not answer the send in time') : new Error(`imsg ${method} timed out`));
+        reject(method.startsWith('send') ? new SendUncertain('imsg did not answer the send in time') : new Error(`imsg ${method} timed out`));
       }, limit);
       // SAFETY: handleLine resolves each pending id with the matching JSON-RPC result for Wire[M]['result'].
       pending.set(id, { method, resolve: resolve as (v: unknown) => void, reject, timer });
@@ -253,7 +283,48 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
       const { messages } = await request('messages.search', { query, limit: Math.min(limit, 100) });
       return messages.map((m) => parseMessage(m, null)).filter((m): m is Message => m !== null);
     },
+    async scheduled(permit) {
+      const {messages} = await request('messages.scheduled', {limit: 1000});
+      return {possibly_truncated: messages.length >= 1000, messages: messages.filter(m => m.chat_guid === permit.chat.guid && typeof m.text === 'string' &&
+        typeof m.scheduled_at === 'string' && Number.isFinite(Date.parse(m.scheduled_at)) &&
+        (!permit.latest || Date.parse(m.scheduled_at) <= permit.latest.getTime()) &&
+        (!permit.earliest || Date.parse(m.scheduled_at) >= permit.earliest.getTime()))
+        .map(m => ({scheduled_at: m.scheduled_at, sender_text: m.text}))};
+    },
     async send(target, body) {
+      const delivery = body.delivery;
+      if (delivery) {
+        if (!allowed.has('send')) throw new MethodNotAllowed('send');
+        if (target.kind !== 'chat') throw new Error('An existing chat is required.');
+        const chat_guid = target.chat.guid;
+        let result: SendResult;
+        switch (delivery.kind) {
+          case 'scheduled':
+            if (!opts.schedule) throw new Error('Scheduling is unavailable.');
+            await opts.schedule(chat_guid, body.text ?? '', delivery);
+            return { guid: null };
+          case 'rich':
+            result = await request('send.rich', {chat_guid, text: body.text ?? '', text_formatting: delivery.text_formatting});
+            break;
+          case 'multipart': {
+            const parts = delivery.parts.map(part => {
+              if ('text' in part) return part;
+              const file = body.paths?.[part.attachment];
+              if (!file) throw new Error('Missing staged attachment.');
+              return {file};
+            });
+            result = await request('send.multipart', {chat_guid, parts});
+            break;
+          }
+          case 'balloon': {
+            const {kind: _kind, ...balloon} = delivery;
+            result = await request('send.balloon', {...balloon, chat_guid});
+            break;
+          }
+        }
+        if (result?.ok !== true) throw new SendUncertain('Unconfirmed bridge send.');
+        return {guid: result.guid ?? null};
+      }
       const params: Wire['send']['params'] = target.kind === 'chat' ? { chat_guid: target.chat.guid } : { to: target.handle };
       if (body.text !== undefined) params.text = body.text;
       if (body.filePath !== undefined) params.file = body.filePath;
@@ -271,9 +342,9 @@ export function createImsg(opts: { spawn: Spawn; send: SendConfig; timeoutMs?: n
 }
 
 /** Default spawn: Bun.spawn([imsgBin, 'rpc']) with line-buffered stdout. Diagnostics on stderr pass through. */
-export function spawnImsg(imsgBin: string): Spawn {
+export function spawnImsg(imsgBin: string, contactsSource = 'addressbook'): Spawn {
   return () => {
-    const proc = Bun.spawn([imsgBin, 'rpc'], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+    const proc = Bun.spawn([imsgBin, 'rpc'], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', env: { ...process.env, IMSG_CONTACTS_SOURCE: contactsSource } });
     const lineHandlers: Array<(line: string) => void> = [];
     const exitHandlers: Array<(code: number | null) => void> = [];
     (async () => {

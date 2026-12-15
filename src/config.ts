@@ -17,7 +17,7 @@ export type SendConfig =
   | { mode: 'off' }
   | { mode: 'approve' | 'allowlist' | 'direct'; perHour: number; draftMinutes: number };
 
-export const IMSG_PINNED_VERSION = '0.21.1';
+export const IMSG_PINNED_VERSION = '0.22.0';
 
 export interface Config {
   port: number;
@@ -41,6 +41,7 @@ export interface Config {
   tokenStorePath: string;
   logDir: string;
   imsgBin: string;
+  imsgContactsSource: string;
   attachmentsRoot: string;
   addressBookDir: string;
   testMode: boolean;
@@ -142,6 +143,7 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
     approvalPassword,
     tokenStorePath: env.TOKEN_STORE_PATH?.trim() || './tokens.json',
     logDir: env.LOG_DIR?.trim() || './logs',
+    imsgContactsSource: env.IMSG_CONTACTS_SOURCE ?? 'addressbook',
     imsgBin: env.IMSG_BIN?.trim() || 'imsg',
     attachmentsRoot: env.MESSAGES_ATTACHMENTS_ROOT?.trim() || join(homedir(), 'Library/Messages/Attachments'),
     addressBookDir: env.MESSAGES_ADDRESSBOOK_DIR?.trim() || join(homedir(), 'Library/Application Support/AddressBook'),

@@ -39,7 +39,7 @@ To run the server on your Mac, you need:
 
 - A Mac running macOS and signed into Apple Messages.
 - [Bun](https://bun.sh/) 1.3.11 or later.
-- [`imsg`](https://github.com/steipete/imsg) installed with Homebrew (tested with `0.21.1`; other versions log a startup warning).
+- [`imsg`](https://github.com/steipete/imsg) installed with Homebrew (targets `0.22.0`, other versions log a startup warning).
 - An AI app that supports remote MCP servers (Streamable HTTP with OAuth login, dynamic client registration, and PKCE).
 
 ## Setup
@@ -131,8 +131,22 @@ Which tools appear in your AI app depends on `MESSAGES_WIDE_SEARCH`, `MESSAGES_A
 | `search_all_chats_once` | `MESSAGES_WIDE_SEARCH=ask` | Requests or collects one owner-approved search across all chats (default 10, max 20 matches; collected once within 15 minutes). |
 | `get_attachment` | `MESSAGES_ATTACHMENTS=contents` | Fetches one attachment from `read_chat`. Returns images (HEIC or large photos converted to JPEG), video poster frames (PNG), voice memos as audio, PDFs as embedded files, and text files in `sender_text`. |
 | `search_contacts` | Always | Searches macOS Contacts read-only by name, phone number, or email (returns up to 10 matching contacts by default, max 50). Independent of the chat allowlist. |
+| `list_scheduled` | Always | Lists future Send Later texts for one readable chat. The scan covers the first 1,000 scheduled messages across chats. Check `possibly_truncated` before treating an empty result as conclusive. |
 | `send_message` | `MESSAGES_SEND` is not `off` | **Write.** Sends text and up to 5 attachments (totaling at most `MESSAGES_ATTACHMENT_MAX_MB`) to an existing 1:1 or group chat, or to a new phone number or email address. Sends immediately or returns a draft approval link per `MESSAGES_SEND`. |
 | `report_feedback` | `MESSAGES_FEEDBACK=on` | **Local write.** Saves user-requested notes about tool behavior to `LOG_DIR/feedback.jsonl` on your Mac. |
+
+### Advanced iMessage delivery
+
+For existing chats, `send_message` accepts an optional `delivery` object. These options require the imsg bridge. Ordinary sending and listing scheduled texts work without it. The same approval rules and hourly cap apply.
+
+| `delivery.kind` | Fields |
+| --- | --- |
+| `rich` | Supply top-level `text` and set `delivery.text_formatting` to ranges such as `[{"start":0,"length":5,"styles":["bold","bloom"]}]`. Use UTF-16 offsets and at most one animation per range. Formatting and animations require macOS 15 or later. |
+| `multipart` | Set `parts` to an ordered array such as `[{"text":"Before"},{"attachment":0},{"text":"After"}]`. Reference each uploaded attachment once by zero-based index. Text parts accept `text_formatting`. |
+| `scheduled` | Supply top-level `text` and set `send_at` to an ISO 8601 time with a zone up to 14 days ahead. Optional `text_formatting`. Requires macOS 15 or later. |
+| `balloon` | Set `balloon_id`, `app_name`, `summary` and an HTTPS or data `url` for a third-party Messages extension. Optional `caption`, `subcaption` and `session_id`. |
+
+Send Later passes message text in local process arguments, which other software on the Mac may see. A `scheduled` result confirms that Messages accepted the schedule. Check Messages before resubmitting any uncertain send.
 
 ## Configuration
 
@@ -140,6 +154,7 @@ Set options through environment variables or a `.env` file in the folder where t
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `IMSG_CONTACTS_SOURCE` | `addressbook` | Let imsg fall back to local AddressBook data for sender names when Contacts access is unavailable. Set to an empty value to omit this opt-in. Contact search and approval labels use their own lookup. |
 | `PORT` | `3460` | Local port the server listens on. |
 | `HOST` | `127.0.0.1` | Local network address. Keep `127.0.0.1` when putting a tunnel or reverse proxy in front. |
 | `MCP_BASE_URL` | `http://localhost:3460` | Base URL your AI apps connect to (no trailing `/mcp`). Used for OAuth login and default approval links. |

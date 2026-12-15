@@ -15,7 +15,7 @@ import { approvalsRouter } from './approvals.js';
 import { configWarnings, IMSG_PINNED_VERSION, loadConfig } from './config.js';
 import type { Config } from './config.js';
 import { contactLabels, openContacts } from './contacts.js';
-import { createImsg, spawnImsg } from './imsg.js';
+import { createImsg, scheduleWith, spawnImsg } from './imsg.js';
 import type { Imsg, Spawn } from './imsg.js';
 import { createOutbox } from './outbox.js';
 import { SearchApprovals } from './search-approvals.js';
@@ -72,7 +72,11 @@ export async function createApp(overrides: {
   const healthToken = overrides.healthToken ?? (() => process.env.HEALTH_TOKEN?.trim() || undefined);
   const tempRoot = tmpdir();
 
-  const imsg = createImsg({ spawn: overrides.spawn ?? spawnImsg(config.imsgBin), send: config.send });
+  const imsg = createImsg({
+    schedule: overrides.spawn || config.send.mode === 'off' ? undefined : scheduleWith(config.imsgBin),
+    spawn: overrides.spawn ?? spawnImsg(config.imsgBin, config.imsgContactsSource),
+    send: config.send,
+  });
   const audit = createAuditLog({ logDir: config.logDir, suppressWrites: () => config.testMode });
   const registry = new SavedGrants(join(dirname(config.tokenStorePath), 'chat-access.sqlite'));
   const saved = config.access === 'ask' ? registry : undefined;

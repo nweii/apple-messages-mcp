@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { SendConfig } from './config.js';
 import type { Access, Standing } from './access.js';
 import { chatLabel } from './access.js';
+import { deliveryError } from './delivery.js';
+import type { Delivery } from './delivery.js';
 import { SendUncertain } from './imsg.js';
 import type { Imsg } from './imsg.js';
 import type { OutgoingFile, SendTarget } from './types.js';
@@ -13,6 +15,7 @@ import type { OutgoingFile, SendTarget } from './types.js';
 export type SendOn = Exclude<SendConfig, { mode: 'off' }>;
 
 export interface SendRequest {
+  delivery?: Delivery;
   /** Any allowlist entry form, a guid, or a new phone/email. */
   target: string;
   text: string | null;
@@ -22,6 +25,7 @@ export interface SendRequest {
 
 /** Immutable once created. A different message is a different draft with a different id. */
 export interface Draft {
+  readonly delivery?: Delivery;
   readonly id: string;
   readonly target: SendTarget;
   readonly text: string | null;
@@ -40,7 +44,7 @@ export interface Draft {
 export type DraftState =
   | { status: 'pending' }
   | { status: 'sending' }
-  | { status: 'sent'; at: Date }
+  | { status: 'sent'; at: Date; scheduledFor?: string }
   | { status: 'failed'; error: string }
   | { status: 'uncertain' } // may have gone out; never retried
   | { status: 'discarded' }
@@ -157,7 +161,12 @@ export function createOutbox(deps: {
   }
 
   /** Files first, text last, one imsg.send each; temp files removed afterwards. Never retries. */
-  async function dispatch(target: SendTarget, text: string | null, files: ReadonlyArray<OutgoingFile>): Promise<DraftState> {
+  async function dispatch(target: SendTarget, text: string | null, files: ReadonlyArray<OutgoingFile>, now: Date, delivery?: Delivery): Promise<DraftState> {
+    if (delivery) {
+      const error = deliveryError(delivery, text, files.length, now);
+      if (error) return {status: 'failed', error};
+    }
+    const paths: Array<string> = [];
     let dir: string | null = null;
     let sentParts = 0;
     try {
@@ -168,9 +177,17 @@ export function createOutbox(deps: {
         for (const [i, file] of files.entries()) {
           const path = join(tempDir, `${i}-${safeFilename(file.filename)}`);
           await writeFile(path, file.bytes, { mode: 0o600 });
+          if (delivery) {
+            paths.push(path);
+            continue;
+          }
           await deps.imsg.send(target, { filePath: path });
           sentParts++;
         }
+      }
+      if (delivery) {
+        await deps.imsg.send(target, {delivery, paths, text: text ?? undefined});
+        return {status: 'sent', at: new Date(), scheduledFor: delivery.kind === 'scheduled' ? delivery.send_at : undefined};
       }
       if (text) await deps.imsg.send(target, { text });
       return { status: 'sent', at: new Date() };
@@ -191,10 +208,16 @@ export function createOutbox(deps: {
 
   return {
     async submit(req, requestedBy, now) {
-      if (!req.text?.trim() && req.files.length === 0) return { kind: 'rejected', reason: 'Nothing to send: add text or an attachment.' };
+      if (req.delivery) {
+        const reason = deliveryError(req.delivery, req.text, req.files.length, now);
+        if (reason) return {kind: 'rejected', reason};
+      } else if (!req.text?.trim() && req.files.length === 0) return { kind: 'rejected', reason: 'Nothing to send: add text or an attachment.' };
       const resolved = await deps.access.resolveTarget(req.target, now);
       if ('error' in resolved) return { kind: 'rejected', reason: resolved.error };
       const { target, standing } = resolved;
+      if (req.delivery && target.kind !== 'chat') {
+        return {kind: 'rejected', reason: 'Advanced delivery requires an existing iMessage chat.'};
+      }
 
       if (decideDelivery(deps.send.mode, target, standing) === 'now') {
         const slot = cap.take(now);
@@ -202,7 +225,7 @@ export function createOutbox(deps: {
           audit(target, req.files.length, 'immediate', 'rate_limited');
           return { kind: 'rate_limited', retryAfter: slot.retryAfter };
         }
-        const result = await dispatch(target, req.text, req.files);
+        const result = await dispatch(target, req.text, req.files, now, req.delivery);
         audit(target, req.files.length, 'immediate', outcomeName(result));
         if (result.status === 'sent') return { kind: 'sent' };
         if (result.status === 'uncertain') return { kind: 'uncertain' };
@@ -216,6 +239,7 @@ export function createOutbox(deps: {
       const draft: Draft = Object.freeze({
         id: randomBytes(12).toString('base64url'),
         target,
+        delivery: structuredClone(req.delivery),
         text: req.text,
         files: Object.freeze([...req.files]),
         createdAt: now,
@@ -248,7 +272,7 @@ export function createOutbox(deps: {
         return { status: 'rate_limited', retryAfter: slot.retryAfter };
       }
       states.set(id, { status: 'sending' });
-      const result = await dispatch(draft.target, draft.text, draft.files);
+      const result = await dispatch(draft.target, draft.text, draft.files, now, draft.delivery);
       states.set(id, result);
       audit(draft.target, draft.files.length, 'approved', outcomeName(result));
       return result;
@@ -261,7 +285,7 @@ export function createOutbox(deps: {
       if (current.status !== 'pending') return current;
       states.set(id, { status: 'discarded' });
       // Drop the content; the id stays so a stale link shows "discarded" instead of "not found".
-      drafts.set(id, Object.freeze({ ...draft, text: null, files: Object.freeze([]) }));
+      drafts.set(id, Object.freeze({ ...draft, delivery: undefined, text: null, files: Object.freeze([]) }));
       audit(draft.target, draft.files.length, 'approved', 'discarded');
       return { status: 'discarded' };
     },

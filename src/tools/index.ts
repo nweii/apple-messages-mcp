@@ -19,7 +19,7 @@ import { registerSendTool } from './send.js';
 export interface Deps {
   config: Pick<Config, 'attachments' | 'attachmentMaxBytes' | 'attachmentsRoot' | 'historyApprovalDays' | 'approvalBaseUrl' | 'access' | 'feedback'>;
   /** Chat history needs a Permit. Access and the single-search approval store mediate search results. */
-  imsg: Pick<Imsg, 'history' | 'searchAll'>;
+  imsg: Pick<Imsg, 'history' | 'searchAll' | 'scheduled'>;
   access: Access;
   searches: SearchApprovals | null;
   outbox: Outbox | null;

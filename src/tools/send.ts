@@ -3,6 +3,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Caller } from 'mcp-server-kit';
 import { z } from 'zod';
+import { deliverySchema } from '../delivery.js';
+import type { Delivery } from '../delivery.js';
 import type { Outbox } from '../outbox.js';
 import type { OutgoingFile } from '../types.js';
 import { defineTool, ToolFailure } from './define.js';
@@ -37,7 +39,8 @@ export function registerSendTool(server: McpServer, outbox: Outbox, deps: Deps, 
         'Send an iMessage to an existing chat (guid, phone, email or "group: Name") or to a new phone number or email. ' +
         'Depending on server settings it sends at once or waits for the user to approve it: an awaiting_approval result ' +
         'holds a link to give the user. Nothing is ever retried automatically.',
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
+        delivery: deliverySchema.optional().describe('Advanced iMessage delivery via the imsg bridge. Rich and scheduled use text. Multipart uses parts and attachment indices. Balloon uses only app fields. Scheduled text is passed in local process arguments.'),
         to: z.string().min(1).describe('Chat guid, phone number, email, or "group: Name".'),
         text: z.string().optional().describe('Message text.'),
         attachments: z
@@ -47,12 +50,13 @@ export function registerSendTool(server: McpServer, outbox: Outbox, deps: Deps, 
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (args: { to: string; text?: string; attachments?: Array<{ filename: string; data_base64: string }> }) => {
+    async (args: { delivery?: Delivery; to: string; text?: string; attachments?: Array<{ filename: string; data_base64: string }> }) => {
       const files = decodeFiles(args.attachments ?? [], deps.config.attachmentMaxBytes);
-      const outcome = await outbox.submit({ target: args.to, text: args.text ?? null, files }, caller?.clientName ?? null, deps.now());
+      const outcome = await outbox.submit({ delivery: args.delivery, target: args.to, text: args.text ?? null, files }, caller?.clientName ?? null, deps.now());
       const audit = { attachments: files.length, outcome: outcome.kind };
       switch (outcome.kind) {
         case 'sent':
+          if (args.delivery?.kind === 'scheduled') return {data: {status: 'scheduled', scheduled_at: args.delivery.send_at}, audit};
           return { data: { status: 'sent' }, audit };
         case 'draft':
           return {

@@ -46,6 +46,7 @@ function stateLabel(s: DraftState): string {
     case 'sending':
       return 'Sending…';
     case 'sent':
+      if (s.scheduledFor) return `Scheduled for ${s.scheduledFor}`;
       return `Sent at ${s.at.toISOString()}`;
     case 'failed':
       return `Failed: ${s.error}`;
@@ -456,18 +457,32 @@ ${button(req, `/approvals/s/${search.id}/deny`, search.approved ? 'Revoke' : 'De
         const href = `/approvals/d/${draft.id}/file/${n}`;
         const preview = IMAGE_PREVIEW.has(ext) ? `<img src="${href}" alt="">` : '';
         return `<section>${preview}<a href="${href}">${escapeHtml(f.filename)}</a> <span class="muted">${f.bytes.length} bytes</span></section>`;
-      })
-      .join('');
+      });
+    const delivery = draft.delivery;
+    const format = (t: string, ranges?: Array<{start: number; length: number; styles: Array<string>}>) =>
+      `<pre>${escapeHtml(t)}</pre>` + (ranges ?? []).map(r =>
+        `<div>${escapeHtml(r.styles.join(', '))} · <bdi>${escapeHtml(t.slice(r.start, r.start + r.length))}</bdi> (${r.start}–${r.start+r.length})</div>`).join('');
+    let preview = (draft.text ? format(draft.text) : '') + files.join('');
+    if (delivery?.kind === 'multipart') {
+      preview = '<h2>One multipart message</h2>' + delivery.parts.map(part =>
+        'text' in part ? format(part.text, part.text_formatting) : files[part.attachment]).join('');
+    } else if (delivery?.kind === 'balloon') {
+      preview = '<h2>App balloon</h2>' + Object.entries(delivery).map(([key,value]) =>
+        `<div>${escapeHtml(key)} · <bdi>${escapeHtml(value)}</bdi></div>`).join('');
+    } else if (delivery) {
+      preview = (delivery.kind === 'scheduled' ? `<h2>Schedule for ${escapeHtml(delivery.send_at)}</h2>` : '') +
+        format(draft.text ?? '', delivery.text_formatting);
+    }
     const recipients = draft.target.kind === 'chat' ? draft.target.chat.participants.join(', ') : draft.target.handle;
     const actions =
       state.status === 'pending'
-        ? `${button(req, `/approvals/d/${draft.id}/send`, 'Send')}${button(req, `/approvals/d/${draft.id}/discard`, 'Discard')}`
+        ? `${button(req, `/approvals/d/${draft.id}/send`, delivery?.kind === 'scheduled' ? 'Schedule' : 'Send')}${button(req, `/approvals/d/${draft.id}/discard`, 'Discard')}`
         : `<p><strong>${escapeHtml(stateLabel(state))}</strong></p>`;
     res.send(
       page(
         'Message to send',
         `<h1>Send this message?</h1><section><div>To <strong>${escapeHtml(v.recipientLabel)}</strong></div>
-<div class="muted">${escapeHtml(recipients)}</div>${draft.text ? `<pre>${escapeHtml(draft.text)}</pre>` : ''}</section>${files}
+<div class="muted">${escapeHtml(recipients)}</div></section>${preview}
 <div class="muted">Expires ${draft.expiresAt.toISOString()}${draft.requestedBy ? ` · requested by ${escapeHtml(draft.requestedBy)}` : ''}</div>
 ${actions}<p><a href="/approvals">All approvals</a></p>`,
       ),
