@@ -44,6 +44,8 @@ To run the server on your Mac, you need:
 
 ## Setup
 
+Download the source from the [latest release](https://github.com/nweii/apple-messages-mcp/releases/latest) and open the extracted folder in your terminal. The [changelog](CHANGELOG.md) lists changes by version.
+
 ### Let an agent set it up (recommended)
 
 A full setup involves several macOS and networking pieces (`.env`, Full Disk Access, optional code signing, Keychain, a `launchd` LaunchAgent, and a tunnel or Tailscale). You do not need to configure those by hand. Open Claude Code, Codex, or another coding agent on your Mac and paste the [agent setup prompt](docs/agent-setup-prompt.md).
@@ -227,6 +229,10 @@ Tests run against a fake `imsg` helper (`test/fake-imsg.ts`) and temporary fixtu
 Never run development tests with `MESSAGES_SEND` enabled against the real `imsg` binary.
 
 Architecture and implementation notes live in [`docs/design/architecture.md`](docs/design/architecture.md) and [`docs/design/kit-workarounds.md`](docs/design/kit-workarounds.md).
+
+### Publishing a release
+
+Record user-facing changes under **Unreleased** in [CHANGELOG.md](CHANGELOG.md). To release, set the version in `package.json` and move the entries under a dated version heading. Run `scripts/release.sh --check` to preview the notes. After the release commit reaches `main`, run `scripts/release.sh` from that commit with GitHub CLI and jq installed. It skips versions already published.
 
 ## Credits
 
