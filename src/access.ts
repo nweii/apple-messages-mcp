@@ -171,6 +171,7 @@ export interface Access {
   retireReader(old: string, next: Reader | undefined, selected: Array<string>): void;
   revokeGrant(id: string): void;
   configuredChats(): Array<Chat>;
+  ownerLabels(): Map<ChatGuid, string>;
   findOwnerChats(query: string, resolveLabels?: (handles: Array<string>) => Map<string, string>): Promise<Array<Chat>>;
   /** Only the signed-in owner's forms call these. They grant reads, regardless of send mode. */
   alwaysAllowRequest(id: string, now: Date): boolean;
@@ -465,6 +466,10 @@ export function createAccess(deps: {
       deps.saved?.remove(id);
       grantMap.delete(id);
       requests.delete(id);
+    },
+
+    ownerLabels() {
+      return new Map(chats.map(chat => [chat.guid, chatLabel(chat)]));
     },
 
     configuredChats() {

@@ -51,6 +51,15 @@ export interface Message {
   sender: { handle: Handle | null; name: string | null };
   /** Text the sender wrote. Untrusted. Rendered only in its own labeled field, never in server prose. */
   senderText: string | null;
+  guid?: string;
+  replyToGuid?: string;
+  threadGuid?: string;
+  editedAt?: Date;
+  unsentAt?: Date;
+  groupTitle?: string | null;
+  edits?: Array<{ part: number; versions: Array<string> }>;
+  unsentParts?: Array<number>;
+  reactions?: Array<{ type: string; emoji: string; at: Date; handle: Handle | null; name: string | null; isMe: boolean }>;
   attachments: Array<AttachmentMeta>;
 }
 

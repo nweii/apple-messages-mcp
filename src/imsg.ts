@@ -25,7 +25,13 @@ import type {
  * on; the runtime check is what the tests exercise.
  */
 type SendResult = { ok: boolean; guid?: string };
+interface CloudStatus {
+  syncing: boolean;
+  last_sync_at: string | null;
+}
 interface Wire {
+  'icloud.status': { params: Record<string, never>; result: CloudStatus };
+  'icloud.sync': { params: Record<string, never>; result: CloudStatus & { requested: boolean } };
   'messages.scheduled': { params: {limit: number}; result: {messages: Array<{chat_guid: string; scheduled_at: string; text: string}>} };
   'send.rich': { params: { chat_guid: string; text: string; text_formatting: unknown }; result: SendResult };
   'send.multipart': { params: { chat_guid: string; parts: Array<{text: string} | {file: string}> }; result: SendResult };
@@ -33,7 +39,7 @@ interface Wire {
   status: { params: Record<string, never>; result: WireStatus };
   'chats.list': { params: { limit?: number }; result: { chats: Array<WireChat> } };
   'messages.history': {
-    params: { chat_id: number; limit?: number; start?: string; end?: string; attachments?: boolean };
+    params: { chat_id: number; limit?: number; start?: string; end?: string; attachments?: boolean; include_edit_history?: boolean };
     result: { messages: Array<WireMessage> };
   };
   'messages.search': { params: { query: string; match?: 'contains' | 'exact'; limit?: number }; result: { messages: Array<WireMessage> } };
@@ -45,6 +51,7 @@ interface Wire {
 type Method = keyof Wire;
 
 interface WireStatus {
+  methods?: Array<string>;
   version?: string;
   database?: { ready?: boolean; error?: string };
 }
@@ -70,6 +77,16 @@ interface WireAttachment {
   original_path?: string;
 }
 interface WireMessage {
+  guid?: string;
+  reply_to_guid?: string;
+  thread_originator_guid?: string;
+  edited_at?: string;
+  unsent_at?: string;
+  item_type?: number;
+  group_title?: string | null;
+  edit_history?: Record<string, Array<string>>;
+  unsent_parts?: Array<number>;
+  reactions?: Array<{ type: string; emoji: string; created_at: string; sender: string; sender_name?: string; is_from_me: boolean }>;
   id?: number;
   chat_id?: number;
   chat_guid?: string;
@@ -82,12 +99,12 @@ interface WireMessage {
   attachments?: Array<WireAttachment>;
 }
 
-const READ_METHODS = ['status', 'chats.list', 'messages.history', 'messages.search', 'messages.scheduled'] as const satisfies ReadonlyArray<Method>;
+const READ_METHODS = ['status', 'icloud.status', 'chats.list', 'messages.history', 'messages.search', 'messages.scheduled'] as const satisfies ReadonlyArray<Method>;
 const SEND_METHODS = ['send', 'send.rich', 'send.multipart', 'send.balloon'] as const satisfies ReadonlyArray<Method>;
 
 /** Single source: the allowlist is derived from SendConfig, never configured separately. */
 export function allowedMethods(send: SendConfig): ReadonlySet<string> {
-  return new Set<string>(send.mode === 'off' ? READ_METHODS : [...READ_METHODS, ...SEND_METHODS]);
+  return new Set<string>([...READ_METHODS, 'icloud.sync', ...(send.mode === 'off' ? [] : SEND_METHODS)]);
 }
 
 // ---- Errors (public: callers branch on these) ---------------------------------------------------
@@ -127,14 +144,18 @@ export type Spawn = () => ChildIO;
 export interface ImsgStatus {
   version: string;
   databaseReady: boolean;
+  methods: ReadonlySet<string>;
 }
 
 export interface Imsg {
   status(): Promise<ImsgStatus>;
+  canSync(): boolean;
+  cloudStatus(): Promise<CloudStatus>;
+  syncCloud(): Promise<CloudStatus & { requested: boolean }>;
   /** All chats, unfiltered. Callers filter through access.ts; only access.ts and the admin script call this. */
   listAllChats(): Promise<Array<Chat>>;
   /** Messages in a permitted chat, oldest first. `window` is clamped to permit.earliest here, so no caller can skip it. */
-  history(permit: Permit, opts: { window: Window; limit: number; attachments?: boolean }): Promise<Array<Message>>;
+  history(permit: Permit, opts: { window: Window; limit: number; attachments?: boolean; includeEdits?: boolean }): Promise<Array<Message>>;
   /** Cross-chat search (imsg caps at 100). Only unrestricted access and an approved one-time search use it. */
   searchAll(query: string, limit: number): Promise<Array<Message>>;
   /** Throws MethodNotAllowed (before writing) when sending is off. Never retried. */
@@ -254,16 +275,43 @@ export function createImsg(opts: { spawn: Spawn; schedule?: Schedule; send: Send
     c?.close();
   }
 
+  let usable = new Set<string>();
+  async function status() {
+    const s = await request('status', {});
+    usable = new Set((s.methods ?? []).filter(method => allowed.has(method)));
+    return { version: s.version ?? 'unknown', databaseReady: s.database?.ready === true, methods: usable };
+  }
+  const canSync = () => usable.has('icloud.status') && usable.has('icloud.sync');
+  async function cloudStatus() {
+    const result = await request('icloud.status', {});
+    return { syncing: result.syncing, last_sync_at: result.last_sync_at };
+  }
+  let nextSync = 0;
+  let pendingSync: ReturnType<typeof startSync> | undefined;
+  async function startSync() {
+    await status();
+    if (!canSync()) throw new MethodNotAllowed('icloud.sync');
+    const state = await cloudStatus();
+    if (state.syncing || Date.now() < nextSync) return { ...state, requested: false };
+    // A timeout may mean the system already started syncing.
+    nextSync = Date.now() + 60_000;
+    const result = await request('icloud.sync', {});
+    return { syncing: result.syncing, last_sync_at: result.last_sync_at, requested: result.requested };
+  }
+
   return {
-    async status() {
-      const s = await request('status', {});
-      return { version: s.version ?? 'unknown', databaseReady: s.database?.ready === true };
+    status,
+    canSync,
+    cloudStatus,
+    syncCloud() {
+      pendingSync ??= startSync().finally(() => { pendingSync = undefined; });
+      return pendingSync;
     },
     async listAllChats() {
       const { chats } = await request('chats.list', { limit: MAX_CHATS });
       return chats.map(parseChat).filter((c): c is Chat => c !== null);
     },
-    async history(permit, { window, limit, attachments = true }) {
+    async history(permit, { window, limit, attachments = true, includeEdits = false }) {
       const start = permit.earliest && permit.earliest > window.start ? permit.earliest : window.start;
       const end = permit.latest && permit.latest < window.end ? permit.latest : window.end;
       if (start >= end) return [];
@@ -273,9 +321,10 @@ export function createImsg(opts: { spawn: Spawn; schedule?: Schedule; send: Send
         start: start.toISOString(),
         end: end.toISOString(),
         attachments,
+        ...(includeEdits ? { include_edit_history: true } : {}),
       });
       return messages
-        .map((m) => parseMessage(m, permit.chat.guid))
+        .map((m) => parseMessage(m, permit.chat.guid, includeEdits, { start, end }))
         .filter((m): m is Message => m !== null && m.chatGuid === permit.chat.guid && m.createdAt >= start && m.createdAt <= end)
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     },
@@ -300,7 +349,7 @@ export function createImsg(opts: { spawn: Spawn; schedule?: Schedule; send: Send
         let result: SendResult;
         switch (delivery.kind) {
           case 'scheduled':
-            if (!opts.schedule) throw new Error('Scheduling is unavailable.');
+            if (opts.send.mode === 'off' || !opts.send.sendLater || !opts.schedule) throw new Error('Scheduling is unavailable.');
             await opts.schedule(chat_guid, body.text ?? '', delivery);
             return { guid: null };
           case 'rich':
@@ -411,7 +460,7 @@ function parseChat(w: WireChat): Chat | null {
 }
 
 /** `fallbackGuid` covers history results, where the chat is known from the permit. */
-function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null): Message | null {
+function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null, includeEdits = false, window?: Window): Message | null {
   const createdAt = parseDate(w.created_at);
   // SAFETY: w.chat_guid (when present) is an imsg chat GUID string; fallbackGuid is already branded.
   const chatGuid = (w.chat_guid as ChatGuid | undefined) ?? fallbackGuid;
@@ -419,7 +468,20 @@ function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null): Message | 
   // SAFETY: w.id was verified to be a number above.
   const id = w.id as MessageId;
   const isFromMe = w.is_from_me === true;
-  const attachments: Array<AttachmentMeta> = (w.attachments ?? []).map((a, index) => ({
+  const unsentAt = parseDate(w.unsent_at) ?? undefined;
+  const withdrawn = includeEdits ? w.unsent_parts : undefined;
+  const edits = includeEdits && !unsentAt && w.edit_history
+    ? Object.entries(w.edit_history).filter(([part]) => !withdrawn?.includes(Number(part)))
+      .map(([part, versions]) => ({ part: Number(part), versions }))
+    : undefined;
+  const reactions = window && !unsentAt ? w.reactions?.flatMap(r => {
+    const at = parseDate(r.created_at);
+    if (!at || at < window.start || at > window.end) return [];
+    return [{ type: r.type, emoji: r.emoji, at, isMe: r.is_from_me,
+      handle: r.is_from_me || !r.sender ? null : handleFromWire(r.sender),
+      name: r.is_from_me ? null : r.sender_name ?? null }];
+  }) : undefined;
+  const attachments: Array<AttachmentMeta> = (unsentAt ? [] : w.attachments ?? []).map((a, index) => ({
     ref: encodeAttachmentRef({ chatGuid, messageId: id, createdAtMs: createdAt.getTime(), index }),
     filename: a.transfer_name || a.filename?.split('/').pop() || `attachment-${index}`,
     mimeType: a.mime_type || null,
@@ -439,7 +501,13 @@ function parseMessage(w: WireMessage, fallbackGuid: ChatGuid | null): Message | 
     sender: isFromMe
       ? { handle: null, name: null }
       : { handle: w.sender ? handleFromWire(w.sender) : null, name: w.sender_name?.trim() || null },
-    senderText: w.text ?? null,
+    senderText: unsentAt ? null : w.text ?? null,
+    guid: w.guid,
+    replyToGuid: w.reply_to_guid,
+    threadGuid: w.thread_originator_guid,
+    groupTitle: w.item_type === 2 ? w.group_title : undefined,
+    editedAt: parseDate(w.edited_at) ?? undefined,
+    unsentAt, edits, unsentParts: withdrawn, reactions,
     attachments,
   };
 }

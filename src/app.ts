@@ -73,7 +73,7 @@ export async function createApp(overrides: {
   const tempRoot = tmpdir();
 
   const imsg = createImsg({
-    schedule: overrides.spawn || config.send.mode === 'off' ? undefined : scheduleWith(config.imsgBin),
+    schedule: overrides.spawn || config.send.mode === 'off' || !config.send.sendLater ? undefined : scheduleWith(config.imsgBin),
     spawn: overrides.spawn ?? spawnImsg(config.imsgBin, config.imsgContactsSource),
     send: config.send,
   });

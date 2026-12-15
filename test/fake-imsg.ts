@@ -40,6 +40,10 @@ export function messagesFor(chatId: number, attachmentDir = '/fake/Attachments')
 
 export interface FakeImsg {
   spawn: Spawn;
+  chats: typeof CHATS;
+  historyExtras: Record<string, unknown>;
+  syncing: boolean;
+  methods: Array<string>;
   /** Every JSON line written to the child's stdin, parsed. */
   writes: Array<{ id: number; method: string; params: Record<string, unknown> }>;
   spawns: number;
@@ -52,9 +56,13 @@ export interface FakeImsg {
   release(): void;
 }
 
-export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachmentDir?: string } = {}): FakeImsg {
+export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachmentDir?: string; cloud?: boolean } = {}): FakeImsg {
   const held: Array<() => void> = [];
   const fake: FakeImsg = {
+    chats: structuredClone(CHATS),
+    historyExtras: {},
+    syncing: false,
+    methods: ['messages.history', 'messages.scheduled', 'send.rich', 'chats.delete', ...(opts.cloud ? ['icloud.status', 'icloud.sync'] : [])],
     writes: [],
     spawns: 0,
     errors: new Map(),
@@ -104,9 +112,12 @@ export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachment
   function result(method: string, params: Record<string, unknown>): unknown {
     switch (method) {
       case 'status':
-        return { version: opts.version ?? '0.22.0', database: { ready: opts.dbReady ?? true } };
+        return { methods: fake.methods, version: opts.version ?? '0.22.0', database: { ready: opts.dbReady ?? true } };
       case 'chats.list':
-        return { chats: CHATS };
+        return { chats: fake.chats };
+      case 'icloud.status':
+      case 'icloud.sync':
+        return { syncing: fake.syncing, last_sync_at: null, requested: method === 'icloud.sync' };
       case 'messages.history': {
         const start = params.start ? new Date(params.start as string) : new Date(0);
         const end = params.end ? new Date(params.end as string) : new Date(8.64e15);
@@ -114,7 +125,7 @@ export function fakeImsg(opts: { version?: string; dbReady?: boolean; attachment
           const t = new Date(m.created_at as string);
           return t >= start && t <= end;
         });
-        return { messages: msgs.slice(-(params.limit as number)) };
+        return { messages: msgs.slice(-(params.limit as number)).map(m => ({...m, ...fake.historyExtras})) };
       }
       case 'messages.search': {
         const q = String(params.query).toLowerCase();

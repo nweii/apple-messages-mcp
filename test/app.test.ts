@@ -39,7 +39,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function standup(env: Record<string, string> = {}) {
+async function standup(env: Record<string, string> = {}, cloud = false) {
   const dir = mkdtempSync(join(tmpdir(), 'apple-messages-mcp-app-'));
   dirs.push(dir);
   const attachments = join(dir, 'Attachments');
@@ -58,7 +58,7 @@ async function standup(env: Record<string, string> = {}) {
     MESSAGES_ADDRESSBOOK_DIR: join(dir, 'AddressBook'),
     ...env,
   });
-  const fake = fakeImsg({ attachmentDir: attachments });
+  const fake = fakeImsg({ attachmentDir: attachments, cloud });
   const built = await createApp({ config, spawn: fake.spawn, now: () => NOW, healthToken: () => HEALTH });
   const server = await new Promise<Server>((resolve) => {
     const s = built.app.listen(port, '127.0.0.1', () => resolve(s));
@@ -147,7 +147,7 @@ describe('tool list', () => {
     const { base, token } = await standup({ MESSAGES_ALLOWLIST: '', MESSAGES_ACCESS: 'ask', MESSAGES_APPROVAL_ORIGIN: 'https://owner.example.com' });
     const info = (await callTool(base, token, 'get_access_info', {})).structuredContent;
     expect(info).toMatchObject({ manage_access_url: 'https://owner.example.com/approvals', access_mode: 'ask', sending_enabled: false });
-    expect((await callTool(base, token, 'list_chats', {})).structuredContent).toMatchObject({ ...info, chats: [], scope: 'readable_chats_only' });
+    expect((await callTool(base, token, 'list_chats', {})).structuredContent).toMatchObject({ access_mode: info.access_mode, manage_access_url: info.manage_access_url, chats: [], scope: 'readable_chats_only' });
   });
 
   test('current-protocol clients discover the same Messages tools as legacy clients', async () => {
@@ -244,8 +244,24 @@ describe('approval page', () => {
     return { get, post, html };
   }
 
+  test('grant labels refresh by GUID after a rename and name removal', async () => {
+    const { base, token, fake } = await standup({ MESSAGES_ALLOWLIST: '' });
+    const chat = fake.chats[2];
+    const result = await callTool(base, token, 'read_chat', { chat: chat.guid });
+    const path = new URL(result.structuredContent.approval_required.url).pathname;
+    const owner = await ownerPage(base, path);
+    expect((await owner.post(path + '/allow')).status).toBe(200);
+    chat.display_name = 'New <group>';
+    const html = await owner.get('/approvals');
+    expect(html).toContain('New &lt;group&gt;');
+    expect(html).toContain('Approved as <bdi>Weekend Crew');
+    expect((await owner.post(path + '/always')).status).toBe(303);
+    chat.display_name = '';
+    expect(await owner.get('/approvals')).toContain('friend@example.com');
+  });
+
   test('a scheduled draft shows its time and formatted text before approval', async () => {
-    const {base, token, fake} = await standup({MESSAGES_SEND:'approve'});
+    const {base, token, fake} = await standup({MESSAGES_SEND:'approve', MESSAGES_SEND_LATER:'on'});
     const send_at = new Date(NOW.getTime() + 3_600_000).toISOString();
     const result = await callTool(base, token, 'send_message', {
       to: 'group: Weekend Crew', text: '<hello>', delivery: {kind: 'scheduled', send_at,
@@ -606,4 +622,65 @@ describe('imsg 0.22', () => {
     expect(writes[1].params.parts).toEqual([{text:'ok'},{file:expect.stringContaining('file.txt')},{text:'end'}]);
     expect(writes[2].params.balloon_id).toBe(balloon.balloon_id);
   });
+});
+
+
+test('Send Later needs opt-in even for an approved or direct sender', async () => {
+  for (const mode of ['approve', 'direct']) {
+    const { base, token, fake } = await standup({ MESSAGES_SEND: mode });
+    const res = await callTool(base, token, 'send_message', {
+      to: 'group: Weekend Crew', text: 'future', delivery: { kind: 'scheduled', send_at: '2026-11-19T12:00:00Z' },
+    });
+    expect(res.isError).toBe(true);
+    expect(JSON.stringify(res)).toContain('Send Later is disabled');
+    expect(fake.writes.some(w => w.method.startsWith('send'))).toBe(false);
+  }
+});
+
+test('discovery filters capabilities and sync requires a user call and available bridge', async () => {
+  const { base, token, fake } = await standup({}, true);
+  expect(await toolNames(base, token)).toContain('sync_icloud');
+  const info = (await callTool(base, token, 'get_access_info', {})).structuredContent;
+  expect(info.capabilities).toMatchObject({ sync_icloud: true, rich: false, include_edit_history: true });
+  expect(JSON.stringify(info)).not.toContain('chats.delete');
+  expect(info.icloud.syncing).toBe(false);
+  fake.syncing = true;
+  const sync = () => callTool(base, token, 'sync_icloud', {});
+  expect((await sync()).structuredContent.requested).toBe(false);
+  expect(fake.writes.some(w => w.method === 'icloud.sync')).toBe(false);
+  fake.syncing = false;
+  expect((await sync()).structuredContent.requested).toBe(true);
+  expect((await sync()).structuredContent.requested).toBe(false);
+  fake.methods = [];
+  expect((await sync()).isError).toBe(true);
+  expect(fake.writes.filter(w => w.method === 'icloud.sync')).toHaveLength(1);
+});
+
+test('history isolates edits, withdrawn parts, quoted text, group titles and reactions', async () => {
+  const { base, token, fake } = await standup();
+  const chat = 'group: Weekend Crew';
+  const timestamp = '2026-11-17T12:00:00Z';
+  fake.historyExtras = {
+    reply_to_guid: 'parent', reply_to_text: 'outside grant', edited_at: timestamp,
+    edit_history: { 0: ['earlier'], 1: ['withdrawn'] }, unsent_parts: [1],
+    item_type: 2, group_title: 'New name',
+    reactions: [{ created_at: timestamp, sender: '+15551230001', emoji: '🥔', type: 'custom', is_from_me: false }],
+  };
+  const read = async (opts = {}) => (await callTool(base, token, 'read_chat', { chat, ...opts })).structuredContent.messages[0];
+  const first = await read();
+  expect(first).toMatchObject({ group_title: 'New name', reply_to_guid: 'parent', edited_at: '2026-11-17T12:00:00.000Z' });
+  expect(first.reactions[0].emoji).toBe('🥔');
+  expect(JSON.stringify(first)).not.toContain('outside grant');
+  expect(first.edit_history).toBeUndefined();
+  fake.historyExtras.group_title = null;
+  const edited = await read({ include_edit_history: true });
+  expect(fake.writes.at(-1)?.params.include_edit_history).toBe(true);
+  expect(edited.group_title).toBeNull();
+  expect(edited.edit_history).toEqual([{ part: 0, versions: [{ sender_text: 'earlier' }] }]);
+  expect(edited.unsent_parts).toEqual([1]);
+  fake.historyExtras.unsent_at = timestamp;
+  const removed = await read({ include_edit_history: true });
+  expect(removed.sender_text).toBeNull();
+  expect(removed.edit_history).toBeUndefined();
+  expect(removed.unsent_at).toBeTruthy();
 });

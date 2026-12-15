@@ -193,7 +193,10 @@ ${error ? `<p id="login-error" class="error" role="alert">${escapeHtml(error)}</
     res.redirect(303, '/approvals');
   });
 
-  router.get('/', (req, res) => {
+  router.get('/', async (req, res) => {
+    // Keep revocation available even when imsg is offline.
+    await deps.access.refresh().catch(() => undefined);
+    const labels = deps.access.ownerLabels();
     const now = clock();
     const requests = deps.access.pendingRequests(now);
     const searches = deps.searches?.list(now) ?? [];
@@ -207,14 +210,21 @@ ${error ? `<p id="login-error" class="error" role="alert">${escapeHtml(error)}</
           .map((r) => `<div class="record"><div><a href="/approvals/r/${r.id}"><strong><bdi>${escapeHtml(r.chatName)}</bdi></strong></a><div class="muted">Read request · ${escapeHtml(r.requestedBy ?? r.clientId)}</div></div>${time(r.createdAt)}</div>`)
           .join('')
       : '';
-    const names = deps.contactLabels?.([...grants, ...saved].map(g => g.chatName).concat(configured.map(chatLabel)));
+    const current = (g: { guid: Chat['guid']; chatName: string }) => labels.get(g.guid) ?? g.chatName;
+    const names = deps.contactLabels?.([...grants, ...saved].flatMap(g => [g.chatName, current(g)]).concat(configured.map(chatLabel)));
     const display = (label: string) => names?.get(label) ?? label;
+    const heading = (g: { guid: Chat['guid']; chatName: string }) => {
+      const title = display(current(g));
+      const original = display(g.chatName);
+      return `<strong><bdi>${escapeHtml(title)}</bdi></strong>` +
+        (original === title ? '' : `<div class="muted">Approved as <bdi>${escapeHtml(original)}</bdi></div>`);
+    };
     const grantsHtml = grants.map((g) =>
-      `<div class="record"><div><strong><bdi>${escapeHtml(display(g.chatName))}</bdi></strong><div class="status">${escapeHtml(connectionLabel(g.reader, readers))} · Until ${time(g.expiresAt)}</div></div>
-<div>${button(req, `/approvals/r/${g.id}/always`, 'Always allow', {}, '', display(g.chatName))} ${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', display(g.chatName))}</div></div>`,
+      `<div class="record"><div>${heading(g)}<div class="status">${escapeHtml(connectionLabel(g.reader, readers))} · Until ${time(g.expiresAt)}</div></div>
+<div>${button(req, `/approvals/r/${g.id}/always`, 'Always allow', {}, '', display(current(g)))} ${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', display(current(g)))}</div></div>`,
     ).join('') + saved.map((g) =>
-      `<div class="record"><div><strong><bdi>${escapeHtml(display(g.chatName))}</bdi></strong><div class="status">${escapeHtml(connectionLabel(g, readers))} · Always allowed</div></div>
-${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', display(g.chatName))}</div>`,
+      `<div class="record"><div>${heading(g)}<div class="status">${escapeHtml(connectionLabel(g, readers))} · Always allowed</div></div>
+${button(req, '/approvals/grants/remove', 'Revoke', { id: g.id }, 'quiet', display(current(g)))}</div>`,
     ).join('');
     const draftsHtml = deps.outbox
       ? `<h2>Messages waiting to send</h2>${

@@ -14,7 +14,7 @@ test('defaults follow the spec', () => {
   expect(split.approvalBaseUrl).toBe('https://approvals.example.com');
   expect(() => loadConfig({ APPROVAL_PASSWORD: 'x', MESSAGES_APPROVAL_ORIGIN: 'https://example.com/path' })).toThrow('MESSAGES_APPROVAL_ORIGIN');
   expect(loadConfig({ APPROVAL_PASSWORD: 'x', MESSAGES_MAX_DAYS: '0' }).maxDays).toBeNull();
-  expect(loadConfig({ APPROVAL_PASSWORD: 'x', MESSAGES_SEND: 'approve' }).send).toEqual({ mode: 'approve', perHour: 20, draftMinutes: 60 });
+  expect(loadConfig({ APPROVAL_PASSWORD: 'x', MESSAGES_SEND: 'approve' }).send).toEqual({ mode: 'approve', perHour: 20, draftMinutes: 60, sendLater: false });
 });
 
 test('every invalid value is reported, and a missing password fails startup', () => {

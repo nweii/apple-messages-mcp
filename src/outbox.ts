@@ -208,6 +208,9 @@ export function createOutbox(deps: {
 
   return {
     async submit(req, requestedBy, now) {
+      if (req.delivery?.kind === 'scheduled' && !deps.send.sendLater) {
+        return { kind: 'rejected', reason: 'Send Later is disabled. Scheduling passes text in local process arguments.' };
+      }
       if (req.delivery) {
         const reason = deliveryError(req.delivery, req.text, req.files.length, now);
         if (reason) return {kind: 'rejected', reason};

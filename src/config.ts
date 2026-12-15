@@ -15,7 +15,7 @@ export type SendMode = 'off' | 'approve' | 'allowlist' | 'direct';
  */
 export type SendConfig =
   | { mode: 'off' }
-  | { mode: 'approve' | 'allowlist' | 'direct'; perHour: number; draftMinutes: number };
+  | { mode: 'approve' | 'allowlist' | 'direct'; perHour: number; draftMinutes: number; sendLater?: boolean };
 
 export const IMSG_PINNED_VERSION = '0.22.0';
 
@@ -102,6 +102,7 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
   const historyApprovalDays = env.MESSAGES_HISTORY_APPROVAL_DAYS ? positiveInt(env, 'MESSAGES_HISTORY_APPROVAL_DAYS', 7, problems) : undefined;
   if (historyApprovalDays && access !== 'all') problems.push('MESSAGES_HISTORY_APPROVAL_DAYS requires all-chat access');
   if (wideSearch === 'ask' && access !== 'ask' && !historyApprovalDays) problems.push('MESSAGES_WIDE_SEARCH=ask requires MESSAGES_ACCESS=ask');
+  const sendLater = oneOf(env, 'MESSAGES_SEND_LATER', ['off', 'on'] as const, 'off', problems);
   const sendMode = oneOf(env, 'MESSAGES_SEND', ['off', 'approve', 'allowlist', 'direct'] as const, 'off', problems);
   const maxDays = nonNegInt(env, 'MESSAGES_MAX_DAYS', 30, problems);
   let approvalPassword = env.APPROVAL_PASSWORD ?? '';
@@ -122,6 +123,7 @@ export function loadConfig(env: Env, keychainPassword = approvalPasswordFromKeyc
       ? { mode: 'off' }
       : {
           mode: sendMode,
+          sendLater: sendLater === 'on',
           perHour: positiveInt(env, 'MESSAGES_SEND_PER_HOUR', 20, problems),
           draftMinutes: positiveInt(env, 'MESSAGES_DRAFT_MINUTES', 60, problems),
         };

@@ -120,13 +120,14 @@ You can combine server-wide defaults in `.env` with per-app permissions in your 
 
 ## Tools
 
-Which tools appear in your AI app depends on `MESSAGES_WIDE_SEARCH`, `MESSAGES_ATTACHMENTS`, `MESSAGES_SEND`, and `MESSAGES_FEEDBACK`:
+Which tools appear in your AI app depends on the available imsg bridge methods and `MESSAGES_WIDE_SEARCH`, `MESSAGES_ATTACHMENTS`, `MESSAGES_SEND`, and `MESSAGES_FEEDBACK`:
 
 | Tool | Available when | What it does |
 | --- | --- | --- |
-| `get_access_info` | Always | Returns your `/approvals` link, current reading policy, and whether sending is on. |
+| `get_access_info` | Always | Returns your `/approvals` link, current reading policy, whether sending is on, current capabilities, and iCloud sync status when available. |
+| `sync_icloud` | Bridge reports both iCloud methods | Requests an account-wide sync if messages appear stale. The server never starts a sync automatically. Check `get_access_info` for progress. |
 | `list_chats` | Always | Lists only the chats this app can read, with contact names, participants, group flag, last activity, unread count, and the `/approvals` link. |
-| `read_chat` | Always | Reads messages from one 1:1 or group chat over a time window (default last 7 days, up to 100 messages, max 500; optional `unread_only`). Returns an approval link for unlisted chats in `ask` mode. |
+| `read_chat` | Always | Reads messages from one 1:1 or group chat over a time window (default last 7 days, up to 100 messages, max 500; optional `unread_only` and `include_edit_history`). Returns an approval link for unlisted chats in `ask` mode. |
 | `search_messages` | Always | Searches message text across readable chats (default 50, max 100 matches). Restricted modes check the latest 1,000 messages per readable chat within `MESSAGES_MAX_DAYS`; `all` mode uses `imsg` search (up to 100 hits). `capped` flags incomplete coverage or extra matches. |
 | `search_all_chats_once` | `MESSAGES_WIDE_SEARCH=ask` | Requests or collects one owner-approved search across all chats (default 10, max 20 matches; collected once within 15 minutes). |
 | `get_attachment` | `MESSAGES_ATTACHMENTS=contents` | Fetches one attachment from `read_chat`. Returns images (HEIC or large photos converted to JPEG), video poster frames (PNG), voice memos as audio, PDFs as embedded files, and text files in `sender_text`. |
@@ -134,6 +135,10 @@ Which tools appear in your AI app depends on `MESSAGES_WIDE_SEARCH`, `MESSAGES_A
 | `list_scheduled` | Always | Lists future Send Later texts for one readable chat. The scan covers the first 1,000 scheduled messages across chats. Check `possibly_truncated` before treating an empty result as conclusive. |
 | `send_message` | `MESSAGES_SEND` is not `off` | **Write.** Sends text and up to 5 attachments (totaling at most `MESSAGES_ATTACHMENT_MAX_MB`) to an existing 1:1 or group chat, or to a new phone number or email address. Sends immediately or returns a draft approval link per `MESSAGES_SEND`. |
 | `report_feedback` | `MESSAGES_FEEDBACK=on` | **Local write.** Saves user-requested notes about tool behavior to `LOG_DIR/feedback.jsonl` on your Mac. |
+
+History includes reply and thread IDs, reactions, edit and unsend times, and group name changes when available. A null `group_title` means someone removed the name. The access page shows the current chat label alongside the original grant label if it changed. The chat GUID identifies the grant.
+
+Pass `include_edit_history: true` to `read_chat` for previous versions by part and the indices of withdrawn parts. Each version has a `sender_text` field. Withdrawn text stays hidden.
 
 ### Advanced iMessage delivery
 
@@ -143,7 +148,7 @@ For existing chats, `send_message` accepts an optional `delivery` object. These 
 | --- | --- |
 | `rich` | Supply top-level `text` and set `delivery.text_formatting` to ranges such as `[{"start":0,"length":5,"styles":["bold","bloom"]}]`. Use UTF-16 offsets and at most one animation per range. Formatting and animations require macOS 15 or later. |
 | `multipart` | Set `parts` to an ordered array such as `[{"text":"Before"},{"attachment":0},{"text":"After"}]`. Reference each uploaded attachment once by zero-based index. Text parts accept `text_formatting`. |
-| `scheduled` | Supply top-level `text` and set `send_at` to an ISO 8601 time with a zone up to 14 days ahead. Optional `text_formatting`. Requires macOS 15 or later. |
+| `scheduled` | Requires `MESSAGES_SEND_LATER=on`. Supply top-level `text` and set `send_at` to an ISO 8601 time with a zone up to 14 days ahead. Optional `text_formatting`. Requires macOS 15 or later. |
 | `balloon` | Set `balloon_id`, `app_name`, `summary` and an HTTPS or data `url` for a third-party Messages extension. Optional `caption`, `subcaption` and `session_id`. |
 
 Send Later passes message text in local process arguments, which other software on the Mac may see. A `scheduled` result confirms that Messages accepted the schedule. Check Messages before resubmitting any uncertain send.
@@ -174,6 +179,7 @@ Set options through environment variables or a `.env` file in the folder where t
 | `MESSAGES_ATTACHMENTS` | `contents` | `none`, `metadata`, or `contents`. |
 | `MESSAGES_ATTACHMENT_MAX_MB` | `25` | Size limit in MB for one returned attachment, and for all attachments combined on one outgoing message. |
 | `MESSAGES_SEND` | `off` | `off`, `approve`, `allowlist`, or `direct` (`direct` logs a startup warning). |
+| `MESSAGES_SEND_LATER` | `off` | Set to `on` only if local process arguments may contain scheduled message text. Requires sending to be enabled. Listing schedules works either way. |
 | `MESSAGES_SEND_PER_HOUR` | `20` | Maximum outgoing messages per rolling hour when sending is enabled. |
 | `MESSAGES_DRAFT_MINUTES` | `60` | Minutes before an unapproved outgoing draft expires. |
 

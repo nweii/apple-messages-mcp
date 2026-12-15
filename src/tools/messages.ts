@@ -31,6 +31,18 @@ export function messageOut(m: Message, withAttachments: boolean) {
     sent_at: m.createdAt.toISOString(),
     from: { name: m.sender.name, handle: m.sender.handle, is_me: m.isFromMe },
     sender_text: m.senderText,
+    guid: m.guid,
+    reply_to_guid: m.replyToGuid,
+    thread_originator_guid: m.threadGuid,
+    edited_at: m.editedAt?.toISOString(),
+    unsent_at: m.unsentAt?.toISOString(),
+    group_title: m.groupTitle,
+    unsent_parts: m.unsentParts,
+    edit_history: m.edits?.map(e => ({ part: e.part, versions: e.versions.map(sender_text => ({ sender_text })) })),
+    reactions: m.reactions?.map(r => ({
+      type: r.type, emoji: r.emoji, created_at: r.at.toISOString(),
+      from: { name: r.name, handle: r.handle, is_me: r.isMe },
+    })),
     ...(withAttachments
       ? { attachments: m.attachments.map((a) => ({ attachment_id: a.ref, filename: a.filename, mime_type: a.mimeType, bytes: a.bytes })) }
       : {}),
@@ -53,16 +65,51 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
     }[deps.config.access],
     sending_enabled: Boolean(deps.outbox),
   };
+  async function discover() {
+    const status = await deps.imsg.status().catch(() => null);
+    if (!status) return accessInfo;
+    const { methods } = status;
+    const [major, minor] = status.version.split('.').map(Number);
+    const send = deps.config.send;
+    const cloud = methods.has('icloud.status') ? await deps.imsg.cloudStatus().catch(() => null) : undefined;
+    return {
+      ...accessInfo, imsg_version: status.version, icloud: cloud,
+      sync_unavailable_reason: deps.imsg.canSync() ? undefined : 'The running imsg bridge does not advertise both iCloud sync methods.',
+      capabilities: {
+        include_edit_history: methods.has('messages.history') && (major > 0 || (major === 0 && minor >= 22)),
+        list_scheduled: methods.has('messages.scheduled'),
+        sync_icloud: deps.imsg.canSync(),
+        rich: methods.has('send.rich'),
+        multipart: methods.has('send.multipart'),
+        balloon: methods.has('send.balloon'),
+        send_later_enabled: send.mode !== 'off' && Boolean(send.sendLater),
+      },
+    };
+  }
+  if (deps.imsg.canSync()) {
+    defineTool(server, deps, 'sync_icloud', {
+      title: 'Request Messages in iCloud sync',
+      description: 'Request an account-wide refresh only when Messages appears stale. Check get_access_info for progress. Requests within one minute or during sync are skipped.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    }, async () => {
+      const data = await deps.imsg.syncCloud();
+      return { data: { ...data }, audit: { outcome: data.requested ? 'requested' : 'skipped' } };
+    });
+  }
   defineTool(server, deps, 'get_access_info', {
     title: 'Explain what Messages can see and do',
-    description: 'Answer questions like “Why can you only see one conversation?”, “How do I share another chat?” or “Can you send texts?” Returns the reading policy, sending availability and private settings link. Use list_chats for the names of readable chats.',
+    description: 'Answer questions like “Why can you only see one conversation?”, “How do I share another chat?” or “Can you send texts?” Returns current imsg capabilities, iCloud sync status when available, the reading policy, sending availability and private settings link. Use list_chats for the names of readable chats.',
     inputSchema: z.object({}),
     outputSchema: z.object({
+      imsg_version: z.string().optional(), sync_unavailable_reason: z.string().optional(),
+      capabilities: z.record(z.string(), z.boolean()).optional(),
+      icloud: z.object({ syncing: z.boolean(), last_sync_at: z.string().nullable() }).nullish(),
       manage_access_url: z.string().url(), access_mode: z.enum(['ask', 'allowlist', 'all']),
       chat_access: z.string(), sending_enabled: z.boolean(), notice: z.string().optional(),
     }),
     annotations: READ_ONLY,
-  }, async () => ({ data: accessInfo }));
+  }, async () => ({ data: await discover() }));
 
   const withAttachments = deps.config.attachments !== 'none';
 
@@ -116,11 +163,12 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
         start: isoDate.optional().describe('Window start, ISO 8601. Default: 7 days before end.'),
         end: isoDate.optional().describe('Window end, ISO 8601. Default: now.'),
         limit: z.number().int().min(1).max(500).optional().describe('Most messages to return (default 100).'),
+        include_edit_history: z.boolean().optional().describe('Include earlier versions of surviving message parts and withdrawn part indices. Requires imsg 0.22.'),
         unread_only: z.boolean().optional().describe('Only unread incoming messages. Reading never marks anything read.'),
       }),
       annotations: READ_ONLY,
     },
-    async (args: { chat: string; start?: string; end?: string; limit?: number; unread_only?: boolean }) => {
+    async (args: { chat: string; start?: string; end?: string; limit?: number; unread_only?: boolean; include_edit_history?: boolean }) => {
       const now = deps.now();
       const end = args.end ? new Date(args.end) : now;
       const start = args.start ? new Date(args.start) : new Date(end.getTime() - 7 * DAY_MS);
@@ -141,7 +189,7 @@ export function registerChatTools(server: McpServer, deps: Deps, caller: Caller 
       }
       const floor = verdict.permit.earliest;
       const effectiveStart = floor && floor > start ? floor : start;
-      let messages = await deps.imsg.history(verdict.permit, { window: { start, end }, limit: args.limit ?? 100 });
+      let messages = await deps.imsg.history(verdict.permit, { window: { start, end }, limit: args.limit ?? 100, includeEdits: args.include_edit_history });
       if (args.unread_only) messages = messages.filter((m) => !m.isFromMe && !m.isRead);
       return {
         data: {
