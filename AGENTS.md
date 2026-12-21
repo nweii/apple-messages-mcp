@@ -31,6 +31,6 @@ bun run list-chats   # every chat guid, marking the allowlisted ones (reads the 
 
 ## Install policy
 
-`bunfig.toml` holds the install gate: a 3-day minimum release age, exact versions and a frozen lockfile. Don't remove it. For an urgent security patch inside the window, add the package to `minimumReleaseAgeExclude`, install, and revert the exclude in the same diff.
+`bunfig.toml` holds the install gate: a 3-day minimum release age, exact versions and a frozen lockfile. Don't remove it. For an urgent security patch inside the window, add the package to `minimumReleaseAgeExcludes`, install, and revert the exclude in the same diff.
 
 `bun install --no-frozen-lockfile` didn't write a first `bun.lock` here (bun 1.4.4); removing the `frozenLockfile` line for one install did. Restore it right after.
