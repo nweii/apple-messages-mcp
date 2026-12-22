@@ -9,7 +9,7 @@ A remote MCP server that reads iMessage history on a Mac through `imsg rpc` and 
 - `src/access.ts` is the only module that constructs a `Permit`, and `imsg.history` takes one. `test/structure.test.ts` fails if a `Permit` is built anywhere else.
 - `src/outbox.ts` owns drafts, the hourly cap and the send-mode table (`decideDelivery`). `src/approvals.ts` holds no state beyond sign-in sessions.
 - `src/tools/define.ts` is the one place tool results and audit records are built. Audit records carry named fields only; message text, queries and attachment bytes never reach the log.
-- Server plumbing (OAuth, `/mcp`, `/health`, shutdown) comes from `mcp-server-kit`, pinned by commit in `package.json`. Where the kit falls short, record the workaround in `docs/design/kit-workarounds.md`.
+- Server plumbing (OAuth, `/mcp`, `/health`, shutdown) comes from `mcp-server-kit`, pinned to a release tag in `package.json`. Where the kit falls short, record the workaround in `docs/design/kit-workarounds.md`.
 
 ## Rules
 
