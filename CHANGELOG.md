@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Security
 
-- The OAuth token store holds SHA-256 hashes instead of usable access tokens. Existing tokens convert when the server starts, and connected apps stay signed in. Going back to an earlier version signs them out.
+- The OAuth token store holds SHA-256 hashes instead of usable access tokens. Existing tokens convert when the server starts, and connected apps stay signed in. Before going back to an earlier version, delete the token store and reconnect each app: earlier versions would accept the stored hashes as tokens.
 
 ## 0.1.1 - 2026-12-15
 
